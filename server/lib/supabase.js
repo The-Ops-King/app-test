@@ -26,6 +26,7 @@ export async function rest(path, { method = 'GET', body, prefer } = {}) {
       const e = JSON.parse(text);
       detail = e.message || text;
       if (['23514', '23502', '22P02', '23503', '22007', '22008'].includes(e.code)) throw new HttpError(400, detail);
+      if (e.code === '23505') throw new HttpError(409, detail);
     } catch (err) {
       if (err instanceof HttpError) throw err;
     }

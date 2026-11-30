@@ -29,3 +29,29 @@ Cards live in `app/src/main/assets/off_the_scale/prompts.json`. Each scale is ei
 scripts/install-android-sdk.sh
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## Alarms
+
+The Alarms mini app is a full alarm clock that an agent can also control.
+
+- **Phone:** alarms are scheduled with `AlarmManager.setAlarmClock` and ring through `RingService` on the alarm stream, so they work offline and in Doze. A foreground `SyncService` keeps a WebSocket to Supabase Realtime open. Messages on it carry no data; they only tell the phone to call `/api/device/sync`. `FindMeListener` rings the phone at full volume when an incoming message is exactly "find me".
+- **Server:** `server/` is a Vercel project (`toolbox-api`, root directory `server`) that deploys on push to `main`. Data is in the `toolbox_` tables and the `toolbox-sounds` bucket of the "logic" Supabase project (`server/supabase/*.sql`). The agent token and device token are stored only as SHA-256 hashes in `toolbox_device`.
+
+### Agent API
+
+Base URL: `https://toolbox-api-jtylerray.vercel.app`. Every call needs `Authorization: Bearer <agent token>`.
+
+- MCP (for Claude Code): `POST /api/mcp`. Tools: `phone_status`, `list_alarms`, `create_alarm`, `update_alarm`, `delete_alarm`, `list_sounds`, `add_sound_from_url`, `delete_sound`, `ring_phone`, `stop_ringing`, `create_pairing_link`.
+- REST:
+  - `GET|POST /api/alarms`, `GET|PATCH|DELETE /api/alarms/{id}`
+  - `GET /api/sounds`, `POST /api/sounds` (JSON `{name, url}` or raw audio bytes with `?name=`), `DELETE /api/sounds/{id}`
+  - `POST /api/ring`, `POST /api/stop`, `GET /api/phone`, `POST /api/pairing-link`
+
+One-time alarms take `fire_at` with an explicit UTC offset. Repeating alarms take `time` ("HH:MM") and `days` (1-7 with 1 = Monday, `mon`..`sun`, or `weekdays`, `weekends`, `daily`) in the phone's local time.
+
+Upload a local audio file, e.g. from ElevenLabs:
+
+```
+curl -X POST "$BASE/api/sounds?name=Wake%20up" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: audio/mpeg" --data-binary @wake-up.mp3
+```

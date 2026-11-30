@@ -48,7 +48,10 @@ async function route(req, res) {
         appVersion: req.headers['x-app-version'],
       }));
     }
-    if (path === '/api/device/alarms' && m === 'POST') return sendJson(res, 201, await svc.createAlarm(await jsonBody(req), 'phone'));
+    if (path === '/api/device/alarms' && m === 'POST') {
+      const { id, ...input } = await jsonBody(req);
+      return sendJson(res, 201, await svc.createAlarm(input, 'phone', id));
+    }
     if ((match = /^\/api\/device\/alarms\/([^/]+)$/.exec(path))) {
       if (m === 'PATCH') return sendJson(res, 200, await svc.updateAlarm(match[1], await jsonBody(req)));
       if (m === 'DELETE') return sendJson(res, 200, await svc.deleteAlarm(match[1]));

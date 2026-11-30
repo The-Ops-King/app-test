@@ -1,6 +1,7 @@
 package com.theopsking.toolbox
 
 import androidx.compose.runtime.Composable
+import com.theopsking.toolbox.alarms.AlarmsScreen
 import com.theopsking.toolbox.games.offthescale.OffTheScaleScreen
 
 /**
@@ -20,4 +21,9 @@ val miniApps: List<MiniApp> = listOf(
         title = "Off the Scale",
         description = "Draw a prompt and pick one of its three scales.",
     ) { onBack -> OffTheScaleScreen(onBack = onBack) },
+    MiniApp(
+        id = "alarms",
+        title = "Alarms",
+        description = "Alarms your assistant can set, plus find my phone.",
+    ) { onBack -> AlarmsScreen(onBack = onBack) },
 )

@@ -4,6 +4,8 @@ kotlin = "2.4.21"
 composeBom = "2026.11.01"
 activityCompose = "1.13.0"
 coroutines = "1.11.0"
+okhttp = "5.5.1"
+lifecycle = "2.11.1"
 junit = "4.13.2"
 orgJson = "20260814"
 robolectric = "4.18.1"
@@ -16,6 +18,9 @@ compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling
 compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-test-core = { group = "androidx.test", name = "core", version = "1.7.0" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }

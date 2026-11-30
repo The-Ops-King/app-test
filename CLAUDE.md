@@ -15,6 +15,12 @@ Personal Android app. Releases are built in a Claude session and published to th
 5. Run `TOOLBOX_KEYSTORE_FILE=<p12> TOOLBOX_KEYSTORE_PASSWORD="$(cat <password file>)" scripts/release.sh`.
 6. Report the published version. The app shows "Update now" on next launch; raw.githubusercontent.com can lag a few minutes.
 
+## Alarms backend
+
+- API: `server/` deploys to Vercel project `toolbox-api` (https://toolbox-api-jtylerray.vercel.app) on push to `main`. Run `node --test` in `server/` before pushing.
+- Data: Supabase project "logic", tables `toolbox_*`, bucket `toolbox-sounds`. Schema changes go in a new numbered file in `server/supabase/` and are applied as a migration. The other project ("supabase-emerald-zebra") holds client data; don't touch it.
+- The agent token lives only as a hash in `toolbox_device.agent_token_hash`. The owner's copy is in Drive `Toolbox/signing`.
+
 ## Rules
 
 - Don't commit the keystore or password, and don't print the password.

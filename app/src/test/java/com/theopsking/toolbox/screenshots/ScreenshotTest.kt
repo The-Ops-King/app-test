@@ -7,6 +7,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.theopsking.toolbox.alarms.Alarm
+import com.theopsking.toolbox.alarms.AlarmEditor
+import com.theopsking.toolbox.alarms.AlarmStore
+import com.theopsking.toolbox.alarms.AlarmsScreen
+import com.theopsking.toolbox.alarms.RingRequest
 import com.theopsking.toolbox.games.offthescale.OffTheScaleScreen
 import com.theopsking.toolbox.miniApps
 import com.theopsking.toolbox.ui.HomeScreen
@@ -41,5 +47,31 @@ class ScreenshotTest {
         compose.setContent { ToolboxTheme { OffTheScaleScreen(onBack = {}) } }
         save("off_the_scale")
         compose.onNodeWithText("PICK A SCALE").assertExists()
+    }
+
+    private fun seedAlarms() {
+        AlarmStore.init(ApplicationProvider.getApplicationContext())
+        val tomorrow = System.currentTimeMillis() + 86_400_000L
+        AlarmStore.update {
+            it.copy(alarms = listOf(
+                Alarm(id = "1", label = "Gym", kind = "repeat", time = "06:15", days = listOf(1, 2, 3, 4, 5)),
+                Alarm(id = "2", label = "Call with Dana", kind = "once", fireAt = tomorrow),
+                Alarm(id = "3", label = "", kind = "repeat", time = "08:30", days = listOf(6, 7), enabled = false),
+            ))
+        }
+    }
+
+    @Test fun alarms() {
+        seedAlarms()
+        compose.setContent { ToolboxTheme { AlarmsScreen(onBack = {}) } }
+        save("alarms")
+    }
+
+    @Test fun alarmEditor() {
+        seedAlarms()
+        compose.setContent {
+            ToolboxTheme { AlarmEditor(initial = AlarmStore.alarm("1"), sounds = emptyList(), onSave = {}, onDelete = {}, onClose = {}) }
+        }
+        save("alarm_editor")
     }
 }

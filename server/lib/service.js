@@ -42,10 +42,21 @@ export async function getAlarm(id) {
   return present(await alarmRow(id), await phoneTz());
 }
 
-export async function createAlarm(input, source) {
+/**
+ * The phone sends its own UUID so a create it retries after a dropped connection
+ * can't make a duplicate: a repeat of the same id updates the alarm instead.
+ */
+export async function createAlarm(input, source, id = null) {
   const row = toRow(input, null, source);
+  if (id) row.id = checkId(id, 'alarm');
   await assertSound(row.sound_id);
-  const [created] = await rest('toolbox_alarms', { method: 'POST', body: row, prefer: 'return=representation' });
+  let created;
+  try {
+    [created] = await rest('toolbox_alarms', { method: 'POST', body: row, prefer: 'return=representation' });
+  } catch (e) {
+    if (!(id && e instanceof HttpError && e.status === 409)) throw e;
+    return updateAlarm(id, input);
+  }
   await pokePhone();
   return present(created, await phoneTz());
 }
