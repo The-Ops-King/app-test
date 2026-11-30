@@ -22,7 +22,7 @@ export const PAIR_PAGE = `<!doctype html>
   <div class="eyebrow">TOOLBOX · ALARMS</div>
   <h1>Pair this phone</h1>
   <a class="button" id="go" href="#">Open Toolbox to pair</a>
-  <p id="msg">Tap the button on your Android phone with Toolbox installed. The link works once and expires after 30 minutes.</p>
+  <p id="msg">Tap the button on your Android phone with Toolbox installed. The link works once.</p>
 </main>
 <script>
   const code = location.hash.slice(1);

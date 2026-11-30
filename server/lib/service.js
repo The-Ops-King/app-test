@@ -165,13 +165,15 @@ export async function phoneStatus() {
   };
 }
 
-export async function createPairingLink(origin) {
+export async function createPairingLink(origin, minutes = 30) {
+  const ttl = Number(minutes);
+  if (!Number.isInteger(ttl) || ttl < 5 || ttl > 1440) throw new HttpError(400, 'expires_in_minutes must be 5-1440');
   const code = randomBytes(18).toString('base64url');
   await rest('toolbox_device?id=eq.1', {
     method: 'PATCH',
-    body: { pair_code_hash: sha256(code), pair_code_expires_at: new Date(Date.now() + 30 * 60_000).toISOString() },
+    body: { pair_code_hash: sha256(code), pair_code_expires_at: new Date(Date.now() + ttl * 60_000).toISOString() },
   });
-  return { link: `${origin}/pair#${code}`, expires_in_minutes: 30, note: 'Open the link on the phone. It works once.' };
+  return { link: `${origin}/pair#${code}`, expires_in_minutes: ttl, note: 'Open the link on the phone. It works once.' };
 }
 
 export async function pairDevice(code) {

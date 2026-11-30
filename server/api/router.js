@@ -93,7 +93,9 @@ async function route(req, res) {
   if (path === '/api/ring' && m === 'POST') return sendJson(res, 200, await svc.ring({ ...(await jsonBody(req)), reason: 'agent' }));
   if (path === '/api/stop' && m === 'POST') return sendJson(res, 200, await svc.stopRinging());
   if (path === '/api/phone' && m === 'GET') return sendJson(res, 200, await svc.phoneStatus());
-  if (path === '/api/pairing-link' && m === 'POST') return sendJson(res, 200, await svc.createPairingLink(origin(req)));
+  if (path === '/api/pairing-link' && m === 'POST') {
+    return sendJson(res, 200, await svc.createPairingLink(origin(req), (await jsonBody(req)).expires_in_minutes ?? 30));
+  }
   throw new HttpError(404, 'not found');
 }
 

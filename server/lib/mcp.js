@@ -92,9 +92,9 @@ const TOOLS = [
   },
   {
     name: 'create_pairing_link',
-    description: 'One-time link to pair a phone (new phone or reinstall). Open it on the phone within 30 minutes.',
-    inputSchema: { type: 'object', properties: {} },
-    run: (_a, ctx) => svc.createPairingLink(ctx.origin),
+    description: 'One-time link to pair a phone (new phone or reinstall). It expires after 30 minutes unless expires_in_minutes is given (max 1440).',
+    inputSchema: { type: 'object', properties: { expires_in_minutes: { type: 'integer', minimum: 5, maximum: 1440 } } },
+    run: (a, ctx) => svc.createPairingLink(ctx.origin, a.expires_in_minutes ?? 30),
   },
 ];
 
