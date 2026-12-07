@@ -105,7 +105,9 @@ The Toolbox API server puts an alarm on the phone 10 minutes before every meetin
 
 It looks 30 days ahead. A meeting on both calendars gets one alarm, labeled for Onya. Labels look like `Cal (Onya): <title>` or `Cal (Tyler): <title>`, and these alarms have `source: "calendar"`.
 
-Recurring meetings that repeat every week (or every day) get one repeating alarm per series. A cancelled, declined or moved occurrence becomes a date in the alarm's `calendar_skip_dates`, and a moved one also gets its own one-time alarm at the new time. Every-other-week, monthly, not-yet-started and soon-ending series get one-time alarms per occurrence instead.
+Recurring meetings that repeat every week (or every day) get one repeating alarm per series. A cancelled, declined or moved occurrence becomes a date in the alarm's `calendar_skip_dates`, and a moved one also gets its own one-time alarm at the new time. Every-other-week, monthly, soon-ending and DST-straddling series get one-time alarms per occurrence instead. A series that starts later in the window gets its repeating alarm right away, with the days before it skipped.
+
+Wake-up: on a day whose first meeting (one that gets a meeting alarm) starts before 7:00 phone time, the sync adds a "Wake up: first meeting at 6:45 AM" alarm 30 minutes before it. The usual wake-up time is one repeating alarm with skip dates; odd days get one-time alarms. It follows the calendar only, so skipping a meeting alarm doesn't move it. Turning the repeating wake-up off for good stops all wake-ups. Don't create wake-up alarms by hand.
 
 When Tyler switches off a repeating alarm on the phone, the app asks: skip just the next one (added to `skip_dates`), or turn it off for good (`enabled: false`, and the sync leaves it off and makes no alarms for that meeting).
 

@@ -237,3 +237,40 @@ test('series mode: a weekly meeting becomes one repeating alarm, and stays off i
   assert.equal(db.toolbox_alarms[0].calendar_skip_dates.length, 1);
   assert.equal(db.toolbox_alarms.length, 1, 'no one-time alarms for a muted series');
 });
+
+test('wake-up: an early first meeting adds a wake-up 30 minutes before it', async () => {
+  // Weekdays 6:45 Phoenix, plus one Saturday at 6:20 as a one-off.
+  const series = { id: 'w', iCalUID: 'w@google.com', status: 'confirmed', summary: 'Pre Sync', recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'],
+    start: { dateTime: '2026-11-02T06:45:00-07:00', timeZone: 'America/Phoenix' } };
+  const events = [];
+  let saturday = null;
+  for (let d = 1; d < 33; d++) {
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix' }).format(new Date(Date.now() + d * 86_400_000));
+    const wd = new Date(`${date}T12:00:00Z`).getUTCDay();
+    if (wd === 6 && !saturday && d < 25) {
+      saturday = date;
+      events.push(meeting(`sat_${date}`, Date.parse(`${date}T13:20:00Z`)));
+    }
+    if (wd === 0 || wd === 6) continue;
+    const start = `${date}T13:45:00.000Z`;
+    events.push(meeting(`w_${date}`, Date.parse(start), { iCalUID: 'w@google.com', recurringEventId: 'w', summary: 'Pre Sync', originalStartTime: { dateTime: start } }));
+  }
+  calendarEvents.ca_onya = events;
+  calendarMasters.ca_onya = [series];
+  db.toolbox_device[0].app_version = '1.0.4';
+
+  const first = await runSync('test');
+  const wake = db.toolbox_alarms.find((a) => a.label === 'Wake up: first meeting at 6:45 AM');
+  assert.ok(wake, first.wake_repeating);
+  assert.deepEqual([wake.kind, wake.time_of_day, wake.days], ['repeat', '06:15', [1, 2, 3, 4, 5]]);
+  const once = db.toolbox_alarms.filter((a) => a.label === 'Wake up: first meeting at 6:20 AM');
+  assert.equal(once.length, 1);
+  assert.equal(once[0].fire_at, `${saturday}T12:50:00.000Z`);
+  assert.equal(db.toolbox_alarms.filter((a) => a.kind === 'repeat').length, 2, 'meeting series and wake-up');
+
+  // Owner turns the wake-up off for good: it stays off, and no one-time wake-ups either.
+  wake.enabled = false;
+  await runSync('test');
+  assert.equal(db.toolbox_alarms.find((a) => a.id === wake.id).enabled, false);
+  assert.equal(db.toolbox_alarms.filter((a) => a.label.startsWith('Wake up') && a.kind === 'once').length, 0);
+});

@@ -52,3 +52,12 @@ test('sniffAudio', () => {
   assert.equal(sniffAudio(Buffer.from('OggS....', 'latin1')).ext, 'ogg');
   assert.equal(sniffAudio(Buffer.from('<html>', 'latin1')), null);
 });
+
+test('a new app version or time zone from the phone re-plans calendar alarms', async () => {
+  const { phoneChange } = await import('../lib/service.js');
+  const before = { app_version: '1.0.3', timezone: 'America/Phoenix' };
+  assert.equal(phoneChange(before, { app_version: '1.0.4', timezone: 'America/Phoenix' }), 'app updated to 1.0.4');
+  assert.equal(phoneChange(before, { app_version: '1.0.3', timezone: 'America/Denver' }), 'phone time zone now America/Denver');
+  assert.equal(phoneChange(before, { app_version: '1.0.3', timezone: 'America/Phoenix' }), null);
+  assert.equal(phoneChange(before, {}), null);
+});

@@ -200,11 +200,26 @@ export async function authDevice(token) {
   }
 }
 
-/** Everything the phone needs in one call: alarms, sound URLs, pending commands. */
-export async function deviceSync({ after = 0, timezone, appVersion }) {
+/** Why the phone's report changes how calendar alarms are planned, or null. */
+export function phoneChange(before, patch) {
+  if (patch.app_version && patch.app_version !== before.app_version) return `app updated to ${patch.app_version}`;
+  if (patch.timezone && patch.timezone !== before.timezone) return `phone time zone now ${patch.timezone}`;
+  return null;
+}
+
+/**
+ * Everything the phone needs in one call: alarms, sound URLs, pending commands.
+ * onPhoneChanged(reason) is called when the phone reports a new app version or time
+ * zone, since calendar alarms are planned from both.
+ */
+export async function deviceSync({ after = 0, timezone, appVersion, onPhoneChanged }) {
   const patch = { last_seen_at: new Date().toISOString() };
   if (timezone) patch.timezone = String(timezone).slice(0, 64);
   if (appVersion) patch.app_version = String(appVersion).slice(0, 32);
+  if (onPhoneChanged && (patch.timezone || patch.app_version)) {
+    const reason = phoneChange(await device(), patch);
+    if (reason) onPhoneChanged(reason);
+  }
   const cursor = Number.isInteger(Number(after)) ? Number(after) : 0;
   const [, alarms, sounds, commands] = await Promise.all([
     rest('toolbox_device?id=eq.1', { method: 'PATCH', body: patch }),

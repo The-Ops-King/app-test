@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { HttpError, sameSecret, sha256 } from './http.js';
 import { SNOOZE_MINUTES, WINDOW_DAYS, alarmIdFor, desiredAlarms, planChanges } from './calendar.js';
 import { appSupportsSeries, planAllSeries, planSeriesChanges } from './calendarSeries.js';
+import { WAKE_SERIES_KEY, meetingStarts, planWake, wakeTimes } from './calendarWake.js';
 import { calendarAccounts, execute, visibleToolkits } from './composio.js';
 import { pokePhone, rest } from './supabase.js';
 
@@ -69,7 +70,8 @@ async function listAll(c, now, { singleEvents, fields }) {
   for (let page = 0; page < 20; page++) {
     const args = {
       calendarId: 'primary',
-      timeMin: new Date(now).toISOString(),
+      // From a day back, so the wake-up rule can see meetings earlier today.
+      timeMin: new Date(now - 86_400_000).toISOString(),
       timeMax: new Date(now + (WINDOW_DAYS + 1) * 86_400_000).toISOString(),
       singleEvents,
       showDeleted: false,
@@ -149,10 +151,16 @@ async function syncOnce() {
       : [],
   );
   const { series, covered } = seriesMode ? planAllSeries(sources, phoneTz, now) : { series: new Map(), covered: new Set() };
+  // Wake-up before an early first meeting: a repeating alarm (if the phone can skip
+  // dates) planned alongside the meeting series, plus one-time alarms for odd days.
+  const wake = planWake(wakeTimes(meetingStarts(sources, now), phoneTz, now), phoneTz, now, { repeating: seriesMode });
+  if (wake.series) series.set(WAKE_SERIES_KEY, wake.series);
   const seriesPlan = planSeriesChanges(series, seriesMappings, enabledById);
   await applySeries(seriesPlan);
 
   const desired = desiredAlarms(sources, now, { covered, mutedSeries: seriesPlan.muted });
+  // Switching the repeating wake-up off for good means no wake-ups at all.
+  if (!seriesPlan.muted.has(WAKE_SERIES_KEY)) for (const [k, w] of wake.once) desired.set(k, w);
   const mappings = await rest('toolbox_calendar_alarms?select=*');
   const plan = planChanges(desired, mappings, now);
 
@@ -230,6 +238,8 @@ async function syncOnce() {
     series_created: seriesPlan.create.length,
     series_updated: seriesPlan.update.length,
     series_removed: seriesPlan.remove.length,
+    wake_repeating: wake.series ? `${wake.series.time_of_day} on days ${wake.series.days.join(',')}` : null,
+    wake_one_time: wake.once.size,
   };
 }
 

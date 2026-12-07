@@ -1,5 +1,6 @@
 import { HttpError, bearer, jsonBody, rawBody, sameSecret, sendJson } from '../lib/http.js';
-import { calendarStatus, fullSync, handleNotification } from '../lib/calendarSync.js';
+import { waitUntil } from '@vercel/functions';
+import { calendarStatus, fullSync, handleNotification, runSync } from '../lib/calendarSync.js';
 import { handleMcp } from '../lib/mcp.js';
 import { PAIR_PAGE } from '../lib/pairPage.js';
 import { MAX_SOUND_BYTES } from '../lib/sounds.js';
@@ -56,6 +57,9 @@ async function route(req, res) {
         after: url.searchParams.get('after') ?? 0,
         timezone: req.headers['x-device-timezone'],
         appVersion: req.headers['x-app-version'],
+        // Re-plan calendar alarms after the response, e.g. repeating alarms once the app
+        // can skip dates. The sync pokes the phone when it's done.
+        onPhoneChanged: (reason) => waitUntil(runSync(reason).catch((e) => console.error('calendar sync failed:', e.message))),
       }));
     }
     if (path === '/api/device/alarms' && m === 'POST') {

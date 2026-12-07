@@ -56,12 +56,12 @@ export function zonedToUtc(date, time, tz) {
   return t;
 }
 
-function addDays(date, n) {
+export function addDays(date, n) {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-function weekdayOf(date) {
+export function weekdayOf(date) {
   const [y, m, d] = date.split('-').map(Number);
   return ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1;
 }
