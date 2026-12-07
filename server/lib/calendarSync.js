@@ -27,20 +27,23 @@ async function resolveAccounts(calendars) {
   if (calendars.every((c) => c.composio_account_id)) return;
   const accounts = await calendarAccounts();
   const byEmail = new Map();
+  const seen = [];
   for (const account of accounts) {
     try {
       const data = await execute('GOOGLECALENDAR_GET_CALENDAR', account, { calendar_id: 'primary' });
       const email = String(data?.calendar_data?.id || '').toLowerCase();
       if (email) byEmail.set(email, account);
-    } catch {
-      // a broken connection just can't be matched
+      seen.push(`${account.id}: ${email || 'no calendar id returned'}`);
+    } catch (e) {
+      seen.push(`${account.id}: ${String(e.message).slice(0, 200)}`); // a broken connection just can't be matched
     }
   }
   for (const c of calendars) {
     if (c.composio_account_id) continue;
     const account = byEmail.get(c.email.toLowerCase());
     if (!account) {
-      throw new HttpError(502, `no active Composio Google Calendar connection for "${c.label}". Reconnect it in Composio.`);
+      const found = seen.length ? `Found: ${seen.join('; ')}` : 'This Composio API key sees no active Google Calendar connections.';
+      throw new HttpError(502, `no active Composio Google Calendar connection for "${c.label}". ${found}`);
     }
     c.composio_account_id = account.id;
     c.composio_user_id = account.user_id;
