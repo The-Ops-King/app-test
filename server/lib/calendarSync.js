@@ -71,7 +71,6 @@ async function fetchEvents(c, now) {
       timeMax: new Date(now + (WINDOW_DAYS + 1) * 86_400_000).toISOString(),
       singleEvents: true,
       showDeleted: false,
-      eventTypes: ['default'],
       maxResults: 250,
       fields: EVENT_FIELDS,
     };
