@@ -1,0 +1,113 @@
+import { createHash } from 'node:crypto';
+
+// Pure rules for turning calendar events into alarms. No I/O here, so it's all testable.
+
+export const LEAD_MINUTES = 10;
+export const SNOOZE_MINUTES = 9;
+export const WINDOW_DAYS = 30;
+const TITLE_MAX = 60;
+const MIN = 60_000;
+const DAY = 86_400_000;
+
+/**
+ * Same meeting, same key, whichever calendar it came from. Recurring instances use
+ * their original start, so an instance that gets moved keeps its key (and its alarm).
+ */
+export function eventKey(ev) {
+  const original = ev.originalStartTime?.dateTime ?? ev.start?.dateTime;
+  return `${ev.iCalUID || ev.id}|${new Date(original).toISOString()}`;
+}
+
+/**
+ * A timed meeting with at least one other person that the owner hasn't declined.
+ * The owner's own synced accounts don't count as other people.
+ */
+export function qualifies(ev, ownEmails) {
+  if (!ev || ev.status === 'cancelled') return false;
+  if (!ev.start?.dateTime) return false; // all-day
+  if (ev.eventType && ev.eventType !== 'default') return false; // working location, focus time, out of office
+  const attendees = Array.isArray(ev.attendees) ? ev.attendees : [];
+  if (attendees.some((a) => a.self && a.responseStatus === 'declined')) return false;
+  return attendees.some((a) => !a.self && !a.resource && !ownEmails.has(String(a.email || '').toLowerCase()));
+}
+
+export function alarmLabel(calendarLabel, summary) {
+  let title = String(summary || '').replace(/\s+/g, ' ').trim() || 'Meeting';
+  if (title.length > TITLE_MAX) title = `${title.slice(0, TITLE_MAX - 1).trimEnd()}…`;
+  return `Cal (${calendarLabel}): ${title}`;
+}
+
+/** Stable alarm id per meeting, so a retried create can't make a second alarm. */
+export function alarmIdFor(key) {
+  const h = createHash('sha256').update(`toolbox-calendar:${key}`).digest('hex');
+  const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * sources: [{ calendar: { id, label, email, priority }, events: [...] }]
+ * Returns Map(event_key -> wanted alarm). When a meeting is on several calendars,
+ * the calendar with the lowest priority number names it.
+ */
+export function desiredAlarms(sources, now = Date.now()) {
+  const ownEmails = new Set(sources.map((s) => String(s.calendar.email).toLowerCase()));
+  const ordered = [...sources].sort((a, b) => a.calendar.priority - b.calendar.priority);
+  const out = new Map();
+  for (const { calendar, events } of ordered) {
+    for (const ev of events) {
+      if (!qualifies(ev, ownEmails)) continue;
+      const start = Date.parse(ev.start.dateTime);
+      if (Number.isNaN(start)) continue;
+      const fire = start - LEAD_MINUTES * MIN;
+      if (fire <= now || start > now + WINDOW_DAYS * DAY) continue;
+      const key = eventKey(ev);
+      if (out.has(key)) continue;
+      out.set(key, {
+        event_key: key,
+        calendar_id: calendar.id,
+        label: alarmLabel(calendar.label, ev.summary),
+        starts_at: new Date(start).toISOString(),
+        fire_at: new Date(fire).toISOString(),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Compares wanted alarms with what the sync made before (mappings).
+ * - new meeting: create
+ * - moved meeting: move the alarm (and switch it back on); if the owner had deleted
+ *   it, a move brings it back, since it's effectively a new time
+ * - renamed meeting: relabel
+ * - deleted on the phone and not moved: leave it deleted
+ * - gone (cancelled, declined, no other attendees, moved past the window): remove,
+ *   but only while its alarm is still ahead, so a ringing or snoozed alarm is never pulled
+ * - rang more than a day ago: forget (and delete the old one-time alarm)
+ */
+export function planChanges(desired, mappings, now = Date.now()) {
+  const plan = { create: [], update: [], remove: [], forget: [] };
+  const known = new Map(mappings.map((m) => [m.event_key, m]));
+  for (const want of desired.values()) {
+    const had = known.get(want.event_key);
+    if (!had) {
+      plan.create.push(want);
+      continue;
+    }
+    const moved = Date.parse(had.fire_at) !== Date.parse(want.fire_at);
+    if (!had.alarm_id) {
+      if (moved) plan.create.push(want);
+      continue;
+    }
+    if (moved || had.label !== want.label || had.calendar_id !== want.calendar_id) {
+      plan.update.push({ ...want, alarm_id: had.alarm_id, moved });
+    }
+  }
+  for (const had of mappings) {
+    if (desired.has(had.event_key)) continue;
+    const fire = Date.parse(had.fire_at);
+    if (fire > now) plan.remove.push(had);
+    else if (fire < now - DAY) plan.forget.push(had);
+  }
+  return plan;
+}

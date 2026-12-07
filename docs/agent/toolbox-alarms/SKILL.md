@@ -1,6 +1,6 @@
 ---
 name: toolbox-alarms
-description: Set, change, list and delete alarms on Tyler's Android phone, change alarm sounds and volume, and ring the phone (find my phone). Use whenever Tyler asks for an alarm or reminder that should ring on his phone, asks to find his phone, or when a routine needs to put calendar meetings on the phone as alarms.
+description: Set, change, list and delete alarms on Tyler's Android phone, change alarm sounds and volume, ring the phone (find my phone), and check or force the server's calendar meeting alarms. Use whenever Tyler asks for an alarm or reminder that should ring on his phone, asks to find his phone, or asks about his meeting alarms.
 ---
 
 # Toolbox alarms
@@ -95,23 +95,18 @@ The response contains the new sound's `id`.
 "Where's my phone?" / "find my phone"
 Call `ring_phone`. If he says he found it, call `stop_ringing`. Separately, the phone rings by itself when it receives a text that says exactly "find me". That works without you.
 
-## Morning calendar routine
+## Calendar meeting alarms (the server does this, not you)
 
-Each morning, and whenever a new meeting is added, put an alarm on the phone 10 minutes before every calendar event that has at least one other attendee.
+The Toolbox API server puts an alarm on the phone 10 minutes before every meeting on Tyler's calendars (Onya and personal) that has at least one other person and that he hasn't declined. Recurring meetings get one alarm per occurrence. Snooze is 9 minutes. It runs:
+- within seconds of any change on either calendar (Google notifies the server)
+- every day at 5:00 AM Arizona time, as a full check
 
-1. Call `phone_status` to get the timezone.
-2. Read today's events from Tyler's calendar. Skip all-day events, events he declined, and events where he is the only attendee.
-3. For each event, the alarm time is the event start minus 10 minutes. Skip it if that time has already passed.
-4. Label each alarm `Cal: <event title>` (shorten long titles to about 60 characters). The prefix marks alarms the routine owns.
-5. Call `list_alarms` and compare with the existing `Cal:` alarms for today:
-   - An alarm already exists with the same label and `fire_at`: leave it.
-   - The event moved: `update_alarm` the existing one to the new `fire_at`.
-   - The event was cancelled or no longer has other attendees: `delete_alarm`.
-   - The event is new: `create_alarm`.
-6. Never touch alarms whose label doesn't start with `Cal:`. Those are Tyler's own.
-7. Report briefly what changed, e.g. "Added 2, moved 1, removed 0".
+It looks 30 days ahead. A meeting on both calendars gets one alarm, labeled for Onya. Labels look like `Cal (Onya): <title>` or `Cal (Tyler): <title>`, and these alarms have `source: "calendar"`.
 
-One-time alarms switch themselves off after they ring. Old `Cal:` alarms from previous days can be deleted during the routine to keep the list short.
+Rules for you:
+- Don't create, move or delete `Cal (` alarms yourself. The server owns them.
+- If Tyler deletes one on the phone, it stays deleted unless the meeting moves to a new time.
+- `calendar_status` shows when each calendar last synced and any error. `sync_calendar` forces a sync now. Use them only to check or troubleshoot.
 
 ## Errors
 
@@ -143,3 +138,5 @@ Base URL: `https://toolbox-api-jtylerray.vercel.app`. Every request needs `Autho
 | Ring now | `POST /api/ring` |
 | Stop ringing | `POST /api/stop` |
 | Pairing link | `POST /api/pairing-link` with optional `{"expires_in_minutes": 60}` |
+| Calendar status | `GET /api/calendar` |
+| Sync calendar now | `POST /api/calendar/sync` |

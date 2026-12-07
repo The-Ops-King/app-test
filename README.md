@@ -47,6 +47,16 @@ Base URL: `https://toolbox-api-jtylerray.vercel.app`. Every call needs `Authoriz
   - `GET /api/sounds`, `POST /api/sounds` (JSON `{name, url}` or raw audio bytes with `?name=`), `DELETE /api/sounds/{id}`
   - `POST /api/ring`, `POST /api/stop`, `GET /api/phone`, `POST /api/pairing-link`
 
+### Calendar meeting alarms
+
+The server puts an alarm 10 minutes before every meeting with other people (not declined, not all-day) on the calendars listed in `toolbox_calendars`, up to 30 days ahead, recurring meetings included. Calendars are read through Composio (`COMPOSIO_API_KEY`); each row is matched to its Composio connection by email.
+
+- Google push channels call `POST /api/calendar/notify` on every change; the per-channel token is checked against `channel_token_hash`.
+- Vercel Cron calls `GET /api/cron/calendar` daily at 12:00 UTC (5:00 Arizona) with `CRON_SECRET`. It renews the push channels and runs a full sync.
+- `toolbox_calendar_alarms` maps each meeting (`iCalUID|original start`) to its alarm. A meeting on several calendars gets one alarm, named for the calendar with the lowest `priority`. An alarm deleted on the phone stays deleted unless the meeting moves.
+- Agent endpoints: `GET /api/calendar` (status), `POST /api/calendar/sync` (force). MCP: `calendar_status`, `sync_calendar`.
+- To add a calendar: connect it in Composio, then insert a row into `toolbox_calendars` (id, label, email, priority).
+
 One-time alarms take `fire_at` with an explicit UTC offset. Repeating alarms take `time` ("HH:MM") and `days` (1-7 with 1 = Monday, `mon`..`sun`, or `weekdays`, `weekends`, `daily`) in the phone's local time.
 
 Upload a local audio file, e.g. from ElevenLabs:

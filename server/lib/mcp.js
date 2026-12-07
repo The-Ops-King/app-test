@@ -1,5 +1,6 @@
 import { HttpError } from './http.js';
 import * as svc from './service.js';
+import { calendarStatus, fullSync } from './calendarSync.js';
 
 const ALARM_FIELDS = {
   label: { type: 'string', description: 'Short name shown when it rings, e.g. "Call with Dana".' },
@@ -89,6 +90,19 @@ const TOOLS = [
     description: 'Stop the phone if it is ringing.',
     inputSchema: { type: 'object', properties: {} },
     run: () => svc.stopRinging(),
+  },
+  {
+    name: 'sync_calendar',
+    description:
+      'Sync calendar meeting alarms now. The server already does this on its own whenever a calendar changes and every day at 5 AM Arizona time, so this is only for checking or forcing it. Alarms it owns have source "calendar" and labels starting "Cal (": leave those to the sync.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => fullSync('manual'),
+  },
+  {
+    name: 'calendar_status',
+    description: 'Which calendars feed the meeting alarms, when each last synced, any error, and the last sync result.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => calendarStatus(),
   },
   {
     name: 'create_pairing_link',

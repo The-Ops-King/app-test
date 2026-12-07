@@ -19,6 +19,7 @@ Personal Android app. Releases are built in a Claude session and published to th
 
 - API: `server/` deploys to Vercel project `toolbox-api` (https://toolbox-api-jtylerray.vercel.app) on push to `main`. Run `node --test` in `server/` before pushing.
 - Data: Supabase project "logic", tables `toolbox_*`, bucket `toolbox-sounds`. Schema changes go in a new numbered file in `server/supabase/` and are applied as a migration. The other project ("supabase-emerald-zebra") holds client data; don't touch it.
+- Calendar sync (`server/lib/calendar*.js`): needs `COMPOSIO_API_KEY` and `CRON_SECRET` in Vercel. Calendar rows (with emails) are data in `toolbox_calendars`; don't put them in migrations, since this repo's releases are public.
 - The agent token lives only as a hash in `toolbox_device.agent_token_hash`. The owner's copy is in Drive `Toolbox/signing`.
 
 ## Rules

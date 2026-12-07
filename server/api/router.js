@@ -1,4 +1,5 @@
-import { HttpError, bearer, jsonBody, rawBody, sendJson } from '../lib/http.js';
+import { HttpError, bearer, jsonBody, rawBody, sameSecret, sendJson } from '../lib/http.js';
+import { calendarStatus, fullSync, handleNotification } from '../lib/calendarSync.js';
 import { handleMcp } from '../lib/mcp.js';
 import { PAIR_PAGE } from '../lib/pairPage.js';
 import { MAX_SOUND_BYTES } from '../lib/sounds.js';
@@ -36,6 +37,15 @@ async function route(req, res) {
     return res.end(PAIR_PAGE);
   }
   if (path === '/api/health') return sendJson(res, 200, { ok: true });
+
+  // ---- calendar sync ----
+  // Google's change notices. Authenticated by the per-channel token Google echoes back.
+  if (path === '/api/calendar/notify' && m === 'POST') return sendJson(res, 200, await handleNotification(req.headers));
+  // Vercel Cron (daily, 5:00 Arizona). Vercel sends CRON_SECRET as a bearer token.
+  if (path === '/api/cron/calendar' && m === 'GET') {
+    if (!sameSecret(bearer(req), process.env.CRON_SECRET)) throw new HttpError(401, 'not allowed');
+    return sendJson(res, 200, await fullSync('daily 5 AM run'));
+  }
 
   // ---- phone ----
   if (path === '/api/device/pair' && m === 'POST') return sendJson(res, 200, await svc.pairDevice((await jsonBody(req)).code));
@@ -92,6 +102,8 @@ async function route(req, res) {
   if ((match = /^\/api\/sounds\/([^/]+)$/.exec(path)) && m === 'DELETE') return sendJson(res, 200, await svc.deleteSound(match[1]));
   if (path === '/api/ring' && m === 'POST') return sendJson(res, 200, await svc.ring({ ...(await jsonBody(req)), reason: 'agent' }));
   if (path === '/api/stop' && m === 'POST') return sendJson(res, 200, await svc.stopRinging());
+  if (path === '/api/calendar/sync' && m === 'POST') return sendJson(res, 200, await fullSync('manual'));
+  if (path === '/api/calendar' && m === 'GET') return sendJson(res, 200, await calendarStatus());
   if (path === '/api/phone' && m === 'GET') return sendJson(res, 200, await svc.phoneStatus());
   if (path === '/api/pairing-link' && m === 'POST') {
     return sendJson(res, 200, await svc.createPairingLink(origin(req), (await jsonBody(req)).expires_in_minutes ?? 30));

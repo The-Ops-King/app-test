@@ -1,0 +1,189 @@
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.SUPABASE_URL = 'https://db.test';
+process.env.SUPABASE_SECRET_KEY = 'k';
+process.env.COMPOSIO_API_KEY = 'c';
+
+const { runSync, handleNotification } = await import('../lib/calendarSync.js');
+const { sha256 } = await import('../lib/http.js');
+
+// ---- a tiny in-memory PostgREST + Composio ----
+
+let db;
+let calendarEvents;
+let composioCalls;
+
+const H = 3_600_000;
+const iso = (ms) => new Date(ms).toISOString();
+
+function matches(row, key, cond) {
+  const v = row[key];
+  if (cond.startsWith('eq.')) return String(v) === cond.slice(3);
+  if (cond === 'is.null') return v == null;
+  if (cond.startsWith('lt.')) return v != null && Date.parse(v) < Date.parse(cond.slice(3).replace(/"/g, ''));
+  if (cond.startsWith('in.(')) {
+    const list = cond.slice(4, -1).match(/"(?:[^"\\]|\\.)*"|[^,]+/g).map((s) => s.replace(/^"|"$/g, ''));
+    return list.includes(String(v));
+  }
+  throw new Error(`unsupported filter ${key}=${cond}`);
+}
+
+function filterRows(rows, params) {
+  return rows.filter((row) => {
+    for (const [k, v] of params) {
+      if (['select', 'order', 'on_conflict', 'limit'].includes(k)) continue;
+      if (k === 'or') {
+        const parts = v.slice(1, -1).split(/,(?=[a-z_]+\.)/);
+        if (!parts.some((p) => { const i = p.indexOf('.'); return matches(row, p.slice(0, i), p.slice(i + 1)); })) return false;
+      } else if (!matches(row, k, v)) return false;
+    }
+    return true;
+  });
+}
+
+const json = (body, status = 200) => new Response(body === undefined ? null : JSON.stringify(body), { status });
+
+async function fakeFetch(url, init = {}) {
+  const u = new URL(url);
+  const method = init.method || 'GET';
+  const body = init.body ? JSON.parse(init.body) : undefined;
+  if (u.host === 'backend.composio.dev') {
+    composioCalls.push(u.pathname);
+    if (u.pathname.endsWith('/connected_accounts')) return json({ items: [{ id: 'ca_onya', user_id: 'u' }, { id: 'ca_tyler', user_id: 'u' }] });
+    const slug = u.pathname.split('/').pop();
+    const account = body.connected_account_id;
+    if (slug === 'GOOGLECALENDAR_GET_CALENDAR') {
+      return json({ successful: true, data: { calendar_data: { id: account === 'ca_onya' ? 'me@onya.test' : 'me@tyler.test' } } });
+    }
+    if (slug === 'GOOGLECALENDAR_EVENTS_LIST') return json({ successful: true, data: { items: calendarEvents[account] ?? [] } });
+    throw new Error(`unexpected tool ${slug}`);
+  }
+  if (u.pathname.startsWith('/realtime/')) return json({});
+  const table = u.pathname.split('/').pop();
+  const rows = (db[table] ??= []);
+  const params = [...u.searchParams.entries()];
+  const hit = filterRows(rows, params);
+  const prefer = init.headers?.Prefer || '';
+  if (method === 'GET') return json(hit);
+  if (method === 'PATCH') {
+    hit.forEach((r) => Object.assign(r, body));
+    return prefer.includes('return=representation') ? json(hit) : json(undefined, 204);
+  }
+  if (method === 'DELETE') {
+    db[table] = rows.filter((r) => !hit.includes(r));
+    return json(undefined, 204);
+  }
+  if (method === 'POST') {
+    const key = u.searchParams.get('on_conflict') || 'id';
+    for (const item of [].concat(body)) {
+      const existing = rows.find((r) => r[key] === item[key]);
+      if (existing) Object.assign(existing, item);
+      else rows.push({ ...item });
+    }
+    return json(undefined, 201);
+  }
+  throw new Error(`unexpected ${method} ${url}`);
+}
+
+globalThis.fetch = fakeFetch;
+
+const meeting = (id, startMs, over = {}) => ({
+  id,
+  iCalUID: `${id}@google.com`,
+  status: 'confirmed',
+  eventType: 'default',
+  summary: `Meeting ${id}`,
+  start: { dateTime: iso(startMs) },
+  attendees: [{ email: 'me', self: true, responseStatus: 'accepted' }, { email: 'client@example.com' }],
+  ...over,
+});
+
+beforeEach(() => {
+  composioCalls = [];
+  calendarEvents = {};
+  db = {
+    toolbox_calendars: [
+      { id: 'onya', label: 'Onya', email: 'me@onya.test', priority: 10, enabled: true },
+      { id: 'tyler', label: 'Tyler', email: 'me@tyler.test', priority: 20, enabled: true },
+    ],
+    toolbox_calendar_alarms: [],
+    toolbox_alarms: [],
+    toolbox_calendar_state: [{ id: 1, lease_until: null, dirty: false }],
+    toolbox_device: [{ id: 1, realtime_channel: 'ch', agent_token_hash: 'x' }],
+  };
+});
+
+test('creates one alarm per meeting, dedupes across calendars, and is idempotent', async () => {
+  const t = Date.now() + 3 * H;
+  calendarEvents.ca_onya = [meeting('a', t)];
+  calendarEvents.ca_tyler = [meeting('a', t), meeting('b', t + H)];
+
+  const first = await runSync('test');
+  assert.equal(first.created, 2);
+  assert.equal(db.toolbox_alarms.length, 2);
+  const a = db.toolbox_alarms.find((r) => r.label === 'Cal (Onya): Meeting a');
+  assert.ok(a, 'shared meeting is named for Onya');
+  assert.equal(a.snooze_minutes, 9);
+  assert.equal(a.source, 'calendar');
+  assert.equal(Date.parse(a.fire_at), t - 10 * 60_000);
+  assert.equal(db.toolbox_calendars[0].composio_account_id, 'ca_onya');
+  assert.equal(db.toolbox_calendar_state[0].lease_until, null, 'lease released');
+
+  const second = await runSync('test');
+  assert.deepEqual([second.created, second.moved, second.relabeled, second.removed], [0, 0, 0, 0]);
+  assert.equal(db.toolbox_alarms.length, 2);
+});
+
+test('moves, removes cancelled, and leaves a phone-deleted alarm deleted', async () => {
+  const t = Date.now() + 3 * H;
+  calendarEvents.ca_onya = [meeting('a', t), meeting('b', t + H), meeting('c', t + 2 * H)];
+  await runSync('test');
+
+  // Owner deletes c on the phone (FK sets the mapping's alarm_id to null).
+  const c = db.toolbox_calendar_alarms.find((m) => m.event_key.startsWith('c@'));
+  db.toolbox_alarms = db.toolbox_alarms.filter((r) => r.id !== c.alarm_id);
+  c.alarm_id = null;
+
+  // a moves an hour later, b is cancelled.
+  calendarEvents.ca_onya = [meeting('a', t + H, { originalStartTime: { dateTime: iso(t) } }), meeting('c', t + 2 * H)];
+  const r = await runSync('test');
+  assert.deepEqual([r.created, r.moved, r.removed], [0, 1, 1]);
+  assert.equal(db.toolbox_alarms.length, 1);
+  assert.equal(Date.parse(db.toolbox_alarms[0].fire_at), t + H - 10 * 60_000);
+});
+
+test('a failing calendar stops the run before anything is removed', async () => {
+  const t = Date.now() + 3 * H;
+  calendarEvents.ca_onya = [meeting('a', t)];
+  await runSync('test');
+  calendarEvents.ca_tyler = 'broken';
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('EVENTS_LIST') && JSON.parse(init.body).connected_account_id === 'ca_tyler') return json({ error: 'boom' }, 500);
+    return realFetch(url, init);
+  };
+  try {
+    await assert.rejects(runSync('test'));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(db.toolbox_alarms.length, 1, 'existing alarm kept');
+  assert.equal(db.toolbox_calendar_state[0].lease_until, null, 'lease released after failure');
+});
+
+test('a second trigger during a sync queues another pass instead of running in parallel', async () => {
+  db.toolbox_calendar_state[0].lease_until = iso(Date.now() + 60_000);
+  const r = await runSync('test');
+  assert.equal(r.queued, true);
+  assert.equal(db.toolbox_calendar_state[0].dirty, true);
+});
+
+test('notifications need the channel token', async () => {
+  db.toolbox_calendars[0].channel_id = 'chan';
+  db.toolbox_calendars[0].channel_token_hash = sha256('secret');
+  assert.deepEqual(await handleNotification({ 'x-goog-channel-id': 'chan', 'x-goog-channel-token': 'wrong' }), { ignored: true });
+  assert.deepEqual(await handleNotification({ 'x-goog-channel-id': 'chan', 'x-goog-channel-token': 'secret', 'x-goog-resource-state': 'sync' }), { ok: true });
+  const r = await handleNotification({ 'x-goog-channel-id': 'chan', 'x-goog-channel-token': 'secret', 'x-goog-resource-state': 'exists' });
+  assert.equal(r.reason, 'change on onya');
+});
