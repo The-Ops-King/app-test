@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,7 @@ import com.theopsking.toolbox.ui.theme.Brand
 import com.theopsking.toolbox.ui.theme.Eyebrow
 import com.theopsking.toolbox.ui.theme.Mono
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -68,6 +70,7 @@ fun AlarmsScreen(onBack: () -> Unit) {
     val state by AlarmStore.state.collectAsState()
     val connected by SyncService.connected.collectAsState()
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var turningOffId by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -133,7 +136,15 @@ fun AlarmsScreen(onBack: () -> Unit) {
                 }
             }
             items(state.alarms.sortedWith(alarmOrder()), key = { it.id }) { alarm ->
-                AlarmRow(alarm, onToggle = { AlarmActions.setEnabled(context, alarm, it) }, onClick = { editingId = alarm.id })
+                AlarmRow(
+                    alarm,
+                    onToggle = { on ->
+                        // A repeating alarm asks: skip just the next one, or off for good.
+                        if (!on && alarm.isRepeating) turningOffId = alarm.id else AlarmActions.setEnabled(context, alarm, on)
+                    },
+                    onUndoSkip = { AlarmActions.clearSkips(context, alarm) },
+                    onClick = { editingId = alarm.id },
+                )
             }
             item {
                 TextButton(onClick = { AlarmScheduler.ringNow(context, RingRequest.findMe()) }) {
@@ -142,6 +153,51 @@ fun AlarmsScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    turningOffId?.let { id -> state.alarms.firstOrNull { it.id == id } }?.let { alarm ->
+        TurnOffDialog(
+            alarm = alarm,
+            onJustNext = { AlarmActions.skipNext(context, alarm); turningOffId = null },
+            onForGood = { AlarmActions.setEnabled(context, alarm, false); turningOffId = null },
+            onDismiss = { turningOffId = null },
+        )
+    }
+}
+
+private val dayFmt = DateTimeFormatter.ofPattern("EEE, MMM d")
+
+/** The next date a repeating alarm would ring, or null. */
+private fun nextRingDate(alarm: Alarm): LocalDate? {
+    val zone = ZoneId.systemDefault()
+    val at = NextFire.after(alarm.copy(enabled = true), Instant.now(), zone) ?: return null
+    return Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+}
+
+@Composable
+internal fun TurnOffDialog(alarm: Alarm, onJustNext: () -> Unit, onForGood: () -> Unit, onDismiss: () -> Unit) {
+    val next = remember(alarm) { nextRingDate(alarm) }
+    val name = alarm.label.ifBlank { "this alarm" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Brand.Raised,
+        title = { Text("Turn off $name?", color = Brand.Bone) },
+        text = {
+            Text(
+                if (next != null) "Skip just ${next.format(dayFmt)} and keep the rest, or turn it off until you turn it back on."
+                else "Turn it off until you turn it back on.",
+                color = Brand.GreyMid,
+            )
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (next != null) {
+                    TextButton(onClick = onJustNext) { Text("Just ${next.format(dayFmt)}", color = Brand.AccentText) }
+                }
+                TextButton(onClick = onForGood) { Text("Turn off for good", color = Brand.AccentText) }
+                TextButton(onClick = onDismiss) { Text("Cancel", color = Brand.GreyMid) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -201,7 +257,7 @@ private fun SetupCard(missing: List<PermissionItem>) {
 }
 
 @Composable
-private fun AlarmRow(alarm: Alarm, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
+private fun AlarmRow(alarm: Alarm, onToggle: (Boolean) -> Unit, onUndoSkip: () -> Unit, onClick: () -> Unit) {
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
     val is24 = DateFormat.is24HourFormat(context)
@@ -212,6 +268,9 @@ private fun AlarmRow(alarm: Alarm, onToggle: (Boolean) -> Unit, onClick: () -> U
         val at = Instant.ofEpochMilli(alarm.fireAt ?: 0).atZone(zone)
         at.toLocalTime().format(timeFmt) to at.toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
     }
+    val today = LocalDate.now(zone).toString()
+    val mySkips = if (alarm.isRepeating) alarm.skipDates.filter { it >= today } else emptyList()
+    val calendarSkips = if (alarm.isRepeating) alarm.calendarSkipDates.filter { it >= today } else emptyList()
     val dim = if (alarm.enabled) 1f else 0.45f
     Surface(
         onClick = onClick,
@@ -228,6 +287,24 @@ private fun AlarmRow(alarm: Alarm, onToggle: (Boolean) -> Unit, onClick: () -> U
                     style = MaterialTheme.typography.bodyMedium,
                     color = Brand.GreyMid.copy(alpha = dim),
                 )
+                if (alarm.enabled && (mySkips.isNotEmpty() || calendarSkips.isNotEmpty())) {
+                    val shown = (mySkips + calendarSkips).distinct().sorted().take(3)
+                        .joinToString(", ") { LocalDate.parse(it).format(dayFmt) }
+                    val more = (mySkips + calendarSkips).distinct().size - 3
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Skipping $shown" + if (more > 0) " +$more" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Brand.AccentText,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (mySkips.isNotEmpty()) {
+                            TextButton(onClick = onUndoSkip, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                Text("Undo", color = Brand.AccentText)
+                            }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.padding(4.dp))
             Switch(

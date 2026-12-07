@@ -20,7 +20,9 @@ if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
 fi
 
 echo "Installing SDK packages..."
-yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "${PACKAGES[@]}" > /dev/null
+# `yes` dies of SIGPIPE once sdkmanager stops reading, which pipefail would report as
+# a failure; only sdkmanager's own exit status matters.
+yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "${PACKAGES[@]}" > /dev/null || [ "${PIPESTATUS[1]}" -eq 0 ]
 
 echo "sdk.dir=$SDK_DIR" > local.properties
 echo "Android SDK ready at $SDK_DIR"

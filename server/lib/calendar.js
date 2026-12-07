@@ -46,10 +46,12 @@ export function alarmIdFor(key) {
 
 /**
  * sources: [{ calendar: { id, label, email, priority }, events: [...] }]
- * Returns Map(event_key -> wanted alarm). When a meeting is on several calendars,
+ * covered: occurrences a repeating series alarm already rings for.
+ * mutedSeries: iCalUIDs of series the owner turned off for good.
+ * Returns Map(event_key -> wanted one-time alarm). When a meeting is on several calendars,
  * the calendar with the lowest priority number names it.
  */
-export function desiredAlarms(sources, now = Date.now()) {
+export function desiredAlarms(sources, now = Date.now(), { covered = new Set(), mutedSeries = new Set() } = {}) {
   const ownEmails = new Set(sources.map((s) => String(s.calendar.email).toLowerCase()));
   const ordered = [...sources].sort((a, b) => a.calendar.priority - b.calendar.priority);
   const out = new Map();
@@ -61,7 +63,8 @@ export function desiredAlarms(sources, now = Date.now()) {
       const fire = start - LEAD_MINUTES * MIN;
       if (fire <= now || start > now + WINDOW_DAYS * DAY) continue;
       const key = eventKey(ev);
-      if (out.has(key)) continue;
+      if (out.has(key) || covered.has(key)) continue; // covered: a repeating alarm already rings for it
+      if (mutedSeries.has(ev.iCalUID)) continue; // owner switched this meeting's repeating alarm off for good
       out.set(key, {
         event_key: key,
         calendar_id: calendar.id,

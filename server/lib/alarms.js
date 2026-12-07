@@ -8,7 +8,7 @@ const DAY_SETS = {
   weekdays: [1, 2, 3, 4, 5],
   weekends: [6, 7],
 };
-const EDITABLE = ['label', 'fire_at', 'time', 'days', 'enabled', 'sound_id', 'volume', 'ramp_seconds', 'vibrate', 'snooze_minutes'];
+const EDITABLE = ['label', 'fire_at', 'time', 'days', 'enabled', 'sound_id', 'volume', 'ramp_seconds', 'vibrate', 'snooze_minutes', 'skip_dates'];
 
 const bad = (msg) => new HttpError(400, msg);
 
@@ -58,6 +58,21 @@ export function parseInstant(value) {
   return new Date(t).toISOString();
 }
 
+/** ["2026-12-09", ...]: phone-local dates a repeating alarm doesn't ring. */
+export function parseSkipDates(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 366) throw bad('skip_dates must be a list of up to 366 dates like "2026-12-09"');
+  const out = new Set();
+  for (const d of value) {
+    const s = String(d);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) {
+      throw bad(`skip date "${s}" must look like "2026-12-09"`);
+    }
+    out.add(s);
+  }
+  return [...out].sort();
+}
+
 function intIn(name, v, lo, hi) {
   const n = Number(v);
   if (!Number.isInteger(n) || n < lo || n > hi) throw bad(`${name} must be a whole number from ${lo} to ${hi}`);
@@ -86,6 +101,7 @@ export function toRow(input, existing, source) {
   if ('ramp_seconds' in input) row.ramp_seconds = intIn('ramp_seconds', input.ramp_seconds, 0, 600);
   if ('snooze_minutes' in input) row.snooze_minutes = intIn('snooze_minutes', input.snooze_minutes, 1, 60);
   if ('sound_id' in input) row.sound_id = input.sound_id || null;
+  if ('skip_dates' in input) row.skip_dates = parseSkipDates(input.skip_dates);
 
   const wantsOnce = input.fire_at != null;
   const wantsRepeat = input.time != null || input.days != null;
@@ -135,6 +151,10 @@ export function present(row, phoneTz) {
     ramp_seconds: row.ramp_seconds,
     vibrate: row.vibrate,
     snooze_minutes: row.snooze_minutes,
+    // Repeating alarms only: dates it doesn't ring. skip_dates are the owner's;
+    // calendar_skip_dates come from the calendar sync (cancelled or moved meetings).
+    skip_dates: row.kind === 'repeat' ? (row.skip_dates ?? []) : [],
+    calendar_skip_dates: row.kind === 'repeat' ? (row.calendar_skip_dates ?? []) : [],
     source: row.source,
     created_at: row.created_at,
     updated_at: row.updated_at,

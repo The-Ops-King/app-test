@@ -13,6 +13,7 @@ import com.theopsking.toolbox.alarms.AlarmEditor
 import com.theopsking.toolbox.alarms.AlarmStore
 import com.theopsking.toolbox.alarms.AlarmsScreen
 import com.theopsking.toolbox.alarms.RingRequest
+import com.theopsking.toolbox.alarms.TurnOffDialog
 import com.theopsking.toolbox.games.offthescale.OffTheScaleScreen
 import com.theopsking.toolbox.miniApps
 import com.theopsking.toolbox.ui.HomeScreen
@@ -57,6 +58,12 @@ class ScreenshotTest {
                 Alarm(id = "1", label = "Gym", kind = "repeat", time = "06:15", days = listOf(1, 2, 3, 4, 5)),
                 Alarm(id = "2", label = "Call with Dana", kind = "once", fireAt = tomorrow),
                 Alarm(id = "3", label = "", kind = "repeat", time = "08:30", days = listOf(6, 7), enabled = false),
+                Alarm(
+                    id = "4", label = "Cal (Onya): Onyaroof Daily Sync", kind = "repeat", time = "06:50", days = listOf(1, 2, 3, 4, 5),
+                    source = "calendar",
+                    skipDates = listOf(java.time.LocalDate.now().plusDays(2).toString()),
+                    calendarSkipDates = listOf(java.time.LocalDate.now().plusDays(4).toString()),
+                ),
             ))
         }
     }
@@ -65,6 +72,15 @@ class ScreenshotTest {
         seedAlarms()
         compose.setContent { ToolboxTheme { AlarmsScreen(onBack = {}) } }
         save("alarms")
+    }
+
+    @Test fun turnOffDialog() {
+        seedAlarms()
+        compose.setContent {
+            ToolboxTheme { TurnOffDialog(alarm = AlarmStore.alarm("4")!!, onJustNext = {}, onForGood = {}, onDismiss = {}) }
+        }
+        save("alarm_turn_off")
+        compose.onNodeWithText("Turn off for good").assertExists()
     }
 
     @Test fun alarmEditor() {

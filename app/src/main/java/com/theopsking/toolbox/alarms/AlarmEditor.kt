@@ -120,6 +120,10 @@ fun AlarmEditor(
             rampSeconds = if (ramp) 60 else 0,
             vibrate = vibrate,
             snoozeMinutes = snooze,
+            // Keep what the editor doesn't show: skips and where the alarm came from.
+            skipDates = initial?.skipDates.orEmpty(),
+            calendarSkipDates = initial?.calendarSkipDates.orEmpty(),
+            source = initial?.source,
         )
         return if (days.isEmpty()) {
             val at = AlarmActions.nextOccurrence(time, dateEpochDay?.let(LocalDate::ofEpochDay), zone)

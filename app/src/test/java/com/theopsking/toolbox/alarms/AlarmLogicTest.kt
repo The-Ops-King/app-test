@@ -74,4 +74,41 @@ class AlarmLogicTest {
         val a = RingRequest.forAlarm(Alarm(id = "a", kind = "repeat", time = "06:00", days = listOf(1), snoozeMinutes = 12))
         assertEquals(a, RingRequest.fromJson(a.toJson()))
     }
+
+    @Test fun `skipped dates are passed over, from either list`() {
+        val now = at("2026-12-07T07:00:00-06:00[America/Chicago]") // Monday, after 06:50
+        val weekdays = repeat("06:50", 1, 2, 3, 4, 5)
+        val mine = weekdays.copy(skipDates = listOf("2026-12-08"))
+        assertEquals(at("2026-12-09T06:50:00-06:00[America/Chicago]").toEpochMilli(), NextFire.after(mine, now, chicago))
+        val both = mine.copy(calendarSkipDates = listOf("2026-12-09", "2026-12-10"))
+        assertEquals(at("2026-12-11T06:50:00-06:00[America/Chicago]").toEpochMilli(), NextFire.after(both, now, chicago))
+    }
+
+    @Test fun `a long run of skips still finds the next ring`() {
+        val now = at("2026-12-07T07:00:00-06:00[America/Chicago]")
+        val skips = (1L..20L).map { java.time.LocalDate.parse("2026-12-07").plusDays(it).toString() }
+        val alarm = repeat("06:50", 1, 2, 3, 4, 5, 6, 7).copy(calendarSkipDates = skips)
+        assertEquals(at("2026-12-28T06:50:00-06:00[America/Chicago]").toEpochMilli(), NextFire.after(alarm, now, chicago))
+    }
+
+    @Test fun `skip dates and source survive the server json`() {
+        val json = JSONObject("""{"id":"s","label":"Cal (Onya): Daily","kind":"repeat","fire_at":null,"time":"06:50",
+            "days":[1,2,3,4,5],"enabled":true,"sound_id":null,"volume":80,"ramp_seconds":0,"vibrate":true,"snooze_minutes":9,
+            "skip_dates":["2026-12-08"],"calendar_skip_dates":["2026-12-09"],"source":"calendar"}""")
+        val alarm = Alarm.fromJson(json)
+        assertEquals(listOf("2026-12-08"), alarm.skipDates)
+        assertEquals(listOf("2026-12-09"), alarm.calendarSkipDates)
+        assertTrue(alarm.isFromCalendar)
+        assertEquals(alarm, Alarm.fromJson(alarm.toJson()))
+        val body = alarm.toApiBody()
+        assertEquals("2026-12-08", body.getJSONArray("skip_dates").getString(0))
+        assertFalse("the server owns calendar skips", body.has("calendar_skip_dates"))
+        assertFalse(body.has("source"))
+    }
+
+    @Test fun `older server json without skip fields still parses`() {
+        val alarm = Alarm.fromJson(JSONObject("""{"id":"x","kind":"repeat","time":"07:00","days":[1]}"""))
+        assertEquals(emptyList<String>(), alarm.skipDates)
+        assertNull(alarm.source)
+    }
 }

@@ -12,6 +12,7 @@ const { sha256 } = await import('../lib/http.js');
 
 let db;
 let calendarEvents;
+let calendarMasters;
 let composioCalls;
 
 const H = 3_600_000;
@@ -56,7 +57,10 @@ async function fakeFetch(url, init = {}) {
     if (slug === 'GOOGLECALENDAR_GET_CALENDAR') {
       return json({ successful: true, data: { calendar_data: { id: account === 'ca_onya' ? 'me@onya.test' : 'me@tyler.test' } } });
     }
-    if (slug === 'GOOGLECALENDAR_EVENTS_LIST') return json({ successful: true, data: { items: calendarEvents[account] ?? [] } });
+    if (slug === 'GOOGLECALENDAR_EVENTS_LIST') {
+      const items = body.arguments.singleEvents ? calendarEvents[account] : calendarMasters[account];
+      return json({ successful: true, data: { items: items ?? [] } });
+    }
     throw new Error(`unexpected tool ${slug}`);
   }
   if (u.pathname.startsWith('/realtime/')) return json({});
@@ -102,12 +106,14 @@ const meeting = (id, startMs, over = {}) => ({
 beforeEach(() => {
   composioCalls = [];
   calendarEvents = {};
+  calendarMasters = {};
   db = {
     toolbox_calendars: [
       { id: 'onya', label: 'Onya', email: 'me@onya.test', priority: 10, enabled: true },
       { id: 'tyler', label: 'Tyler', email: 'me@tyler.test', priority: 20, enabled: true },
     ],
     toolbox_calendar_alarms: [],
+    toolbox_calendar_series: [],
     toolbox_alarms: [],
     toolbox_calendar_state: [{ id: 1, lease_until: null, dirty: false }],
     toolbox_device: [{ id: 1, realtime_channel: 'ch', agent_token_hash: 'x' }],
@@ -186,4 +192,48 @@ test('notifications need the channel token', async () => {
   assert.deepEqual(await handleNotification({ 'x-goog-channel-id': 'chan', 'x-goog-channel-token': 'secret', 'x-goog-resource-state': 'sync' }), { ok: true });
   const r = await handleNotification({ 'x-goog-channel-id': 'chan', 'x-goog-channel-token': 'secret', 'x-goog-resource-state': 'exists' });
   assert.equal(r.reason, 'change on onya');
+});
+
+test('series mode: a weekly meeting becomes one repeating alarm, and stays off if switched off', async () => {
+  // Monday-to-Friday 9:00 Phoenix, started last month.
+  const series = { id: 's', iCalUID: 's@google.com', status: 'confirmed', summary: 'Daily', recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'],
+    start: { dateTime: '2026-11-02T09:00:00-07:00', timeZone: 'America/Phoenix' } };
+  const instances = [];
+  for (let d = 0; d < 33; d++) {
+    const day = new Date(Date.now() + d * 86_400_000);
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix' }).format(day);
+    const wd = new Date(`${date}T12:00:00Z`).getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    const start = new Date(`${date}T16:00:00Z`).toISOString();
+    if (Date.parse(start) - 10 * 60_000 <= Date.now()) continue;
+    instances.push(meeting(`s_${date}`, Date.parse(start), { iCalUID: 's@google.com', recurringEventId: 's', summary: 'Daily', originalStartTime: { dateTime: start } }));
+  }
+  calendarEvents.ca_onya = instances;
+  calendarMasters.ca_onya = [series];
+
+  // Old app: one alarm per occurrence.
+  db.toolbox_device[0].app_version = '1.0.3';
+  const before = await runSync('test');
+  assert.equal(before.series_mode, false);
+  const inWindow = instances.filter((e) => Date.parse(e.start.dateTime) <= Date.now() + 30 * 86_400_000);
+  assert.equal(db.toolbox_alarms.length, inWindow.length);
+
+  // New app: they collapse into one repeating alarm.
+  db.toolbox_device[0].app_version = '1.0.4';
+  const after = await runSync('test');
+  assert.equal(after.series_created, 1);
+  assert.equal(db.toolbox_alarms.length, 1);
+  const alarm = db.toolbox_alarms[0];
+  assert.deepEqual([alarm.kind, alarm.time_of_day, alarm.days, alarm.source], ['repeat', '08:50', [1, 2, 3, 4, 5], 'calendar']);
+  assert.equal(db.toolbox_calendar_alarms.length, 0);
+  assert.deepEqual(alarm.calendar_skip_dates, []);
+
+  // Owner turns it off for good; then one occurrence is cancelled.
+  alarm.enabled = false;
+  calendarEvents.ca_onya = instances.slice(1);
+  const third = await runSync('test');
+  assert.equal(third.series_updated, 1);
+  assert.equal(db.toolbox_alarms[0].enabled, false, 'still off');
+  assert.equal(db.toolbox_alarms[0].calendar_skip_dates.length, 1);
+  assert.equal(db.toolbox_alarms.length, 1, 'no one-time alarms for a muted series');
 });

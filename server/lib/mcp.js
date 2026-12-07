@@ -19,6 +19,11 @@ const ALARM_FIELDS = {
   ramp_seconds: { type: 'integer', minimum: 0, maximum: 600, description: 'Fade the volume in over this many seconds. 0 = full volume at once.' },
   vibrate: { type: 'boolean', description: 'Default true.' },
   snooze_minutes: { type: 'integer', minimum: 1, maximum: 60, description: 'Default 9.' },
+  skip_dates: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Repeating alarm: phone-local dates ("2026-12-09") it should not ring. Replaces the whole list.',
+  },
 };
 
 const TOOLS = [

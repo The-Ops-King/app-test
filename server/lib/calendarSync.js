@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { HttpError, sameSecret, sha256 } from './http.js';
 import { SNOOZE_MINUTES, WINDOW_DAYS, alarmIdFor, desiredAlarms, planChanges } from './calendar.js';
+import { appSupportsSeries, planAllSeries, planSeriesChanges } from './calendarSeries.js';
 import { calendarAccounts, execute, visibleToolkits } from './composio.js';
 import { pokePhone, rest } from './supabase.js';
 
@@ -10,7 +11,9 @@ const MAX_PASSES = 3;
 const CHANNEL_TTL_SECONDS = 30 * 86_400; // Google may cap this lower; we renew from the real expiry
 const RENEW_BEFORE_MS = 3 * 86_400_000;
 const EVENT_FIELDS =
-  'items(id,iCalUID,status,summary,start,originalStartTime,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
+  'items(id,iCalUID,status,summary,start,originalStartTime,recurringEventId,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
+const SERIES_FIELDS = 'items(id,iCalUID,status,summary,start,recurrence),nextPageToken';
+const DEFAULT_PHONE_TZ = 'America/Phoenix';
 
 const nowIso = () => new Date().toISOString();
 const inList = (values) => encodeURIComponent(`in.(${values.map((v) => `"${String(v).replace(/["\\]/g, '\\$&')}"`).join(',')})`);
@@ -60,40 +63,54 @@ async function resolveAccounts(calendars) {
 
 const accountOf = (c) => ({ id: c.composio_account_id, user_id: c.composio_user_id });
 
-/** Every event on the calendar's primary calendar from now through the window, recurring ones expanded. */
-async function fetchEvents(c, now) {
-  const events = [];
+async function listAll(c, now, { singleEvents, fields }) {
+  const items = [];
   let pageToken;
   for (let page = 0; page < 20; page++) {
     const args = {
       calendarId: 'primary',
       timeMin: new Date(now).toISOString(),
       timeMax: new Date(now + (WINDOW_DAYS + 1) * 86_400_000).toISOString(),
-      singleEvents: true,
+      singleEvents,
       showDeleted: false,
       maxResults: 250,
-      fields: EVENT_FIELDS,
+      fields,
     };
     if (pageToken) args.pageToken = pageToken;
     const data = await execute('GOOGLECALENDAR_EVENTS_LIST', accountOf(c), args);
     if (!Array.isArray(data?.items)) throw new HttpError(502, `unexpected event list from Composio for "${c.label}"`);
-    events.push(...data.items);
+    items.push(...data.items);
     pageToken = data.nextPageToken;
-    if (!pageToken) return events;
+    if (!pageToken) return items;
   }
   throw new HttpError(502, `too many events on "${c.label}"`);
 }
 
+/**
+ * Every occurrence in the window (recurring ones expanded) and, when wanted, the
+ * recurring series themselves, whose rules say whether a repeating alarm fits.
+ */
+async function fetchCalendar(c, now, withSeries) {
+  const events = await listAll(c, now, { singleEvents: true, fields: EVENT_FIELDS });
+  const masters = new Map();
+  if (withSeries) {
+    for (const m of await listAll(c, now, { singleEvents: false, fields: SERIES_FIELDS })) {
+      if (Array.isArray(m.recurrence)) masters.set(m.id, m);
+    }
+  }
+  return { events, masters };
+}
+
 /** If a stored connection stopped working (e.g. reconnected), find it again once. */
-async function eventsFor(c, now) {
+async function calendarData(c, now, withSeries) {
   try {
-    return await fetchEvents(c, now);
+    return await fetchCalendar(c, now, withSeries);
   } catch (e) {
     if (!c.composio_account_id) throw e;
     c.composio_account_id = null;
     c.composio_user_id = null;
     await resolveAccounts([c]);
-    return fetchEvents(c, now);
+    return fetchCalendar(c, now, withSeries);
   }
 }
 
@@ -104,20 +121,38 @@ async function syncOnce() {
   if (!calendars.length) return { calendars: 0, created: 0, moved: 0, relabeled: 0, removed: 0, forgotten: 0 };
   await resolveAccounts(calendars);
   const now = Date.now();
+  const [device] = await rest('toolbox_device?id=eq.1&select=timezone,app_version');
+  const phoneTz = device?.timezone || DEFAULT_PHONE_TZ;
+  // Repeating alarms with skip dates need an app that understands skip dates; until
+  // the phone runs one, recurring meetings stay as one-time alarms per occurrence.
+  const seriesMode = appSupportsSeries(device?.app_version);
 
   // Any calendar failing stops the whole run before anything is removed, so a
   // Composio hiccup can never look like "all meetings were cancelled".
   const sources = [];
   for (const c of calendars) {
     try {
-      sources.push({ calendar: c, events: await eventsFor(c, now) });
+      sources.push({ calendar: c, ...(await calendarData(c, now, seriesMode)) });
     } catch (e) {
       await rest(`toolbox_calendars?id=eq.${q(c.id)}`, { method: 'PATCH', body: { last_error: String(e.message).slice(0, 500) } });
       throw e;
     }
   }
 
-  const desired = desiredAlarms(sources, now);
+  // Recurring meetings first: each weekly series becomes one repeating alarm, and the
+  // occurrences it covers get no one-time alarm of their own.
+  const seriesMappings = await rest('toolbox_calendar_series?select=*');
+  const seriesAlarmIds = seriesMappings.map((m) => m.alarm_id).filter(Boolean);
+  const enabledById = new Map(
+    seriesAlarmIds.length
+      ? (await rest(`toolbox_alarms?id=${inList(seriesAlarmIds)}&select=id,enabled`)).map((a) => [a.id, a.enabled])
+      : [],
+  );
+  const { series, covered } = seriesMode ? planAllSeries(sources, phoneTz, now) : { series: new Map(), covered: new Set() };
+  const seriesPlan = planSeriesChanges(series, seriesMappings, enabledById);
+  await applySeries(seriesPlan);
+
+  const desired = desiredAlarms(sources, now, { covered, mutedSeries: seriesPlan.muted });
   const mappings = await rest('toolbox_calendar_alarms?select=*');
   const plan = planChanges(desired, mappings, now);
 
@@ -175,7 +210,8 @@ async function syncOnce() {
     }
   }
 
-  const changed = plan.create.length + plan.update.length + alarmIds.length;
+  const seriesChanged = seriesPlan.create.length + seriesPlan.update.length + seriesPlan.remove.length;
+  const changed = plan.create.length + plan.update.length + alarmIds.length + seriesChanged;
   if (changed) await pokePhone();
 
   await rest(`toolbox_calendars?id=${inList(calendars.map((c) => c.id))}`, {
@@ -190,7 +226,67 @@ async function syncOnce() {
     relabeled: plan.update.filter((u) => !u.moved).length,
     removed: plan.remove.length,
     forgotten: plan.forget.length,
+    series_mode: seriesMode,
+    series_created: seriesPlan.create.length,
+    series_updated: seriesPlan.update.length,
+    series_removed: seriesPlan.remove.length,
   };
+}
+
+const seriesAlarmId = (key) => alarmIdFor(`series:${key}`);
+
+const seriesRow = (w, alarmId) => ({
+  series_key: w.series_key,
+  calendar_id: w.calendar_id,
+  alarm_id: alarmId,
+  label: w.label,
+  time_of_day: w.time_of_day,
+  days: w.days,
+  calendar_skip_dates: w.calendar_skip_dates,
+});
+
+async function applySeries(plan) {
+  if (plan.create.length) {
+    // Upsert on a per-series id, so a create retried after a crash can't duplicate.
+    // skip_dates (the owner's own skips) is left out so it's never overwritten.
+    await rest('toolbox_alarms?on_conflict=id', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates',
+      body: plan.create.map((w) => ({
+        id: seriesAlarmId(w.series_key),
+        label: w.label,
+        kind: 'repeat',
+        fire_at: null,
+        time_of_day: w.time_of_day,
+        days: w.days,
+        calendar_skip_dates: w.calendar_skip_dates,
+        enabled: true,
+        snooze_minutes: SNOOZE_MINUTES,
+        source: 'calendar',
+      })),
+    });
+  }
+  // Updates never touch enabled: a series the owner switched off stays off.
+  for (const u of plan.update) {
+    await rest(`toolbox_alarms?id=eq.${u.alarm_id}`, {
+      method: 'PATCH',
+      body: { label: u.label, time_of_day: u.time_of_day, days: u.days, calendar_skip_dates: u.calendar_skip_dates },
+    });
+  }
+  const rows = [
+    ...plan.create.map((w) => seriesRow(w, seriesAlarmId(w.series_key))),
+    ...plan.update.map((u) => seriesRow(u, u.alarm_id)),
+  ];
+  if (rows.length) {
+    await rest('toolbox_calendar_series?on_conflict=series_key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: rows });
+  }
+  if (plan.remove.length) {
+    const alarmIds = plan.remove.map((m) => m.alarm_id).filter(Boolean);
+    if (alarmIds.length) await rest(`toolbox_alarms?id=${inList(alarmIds)}`, { method: 'DELETE' });
+    // Muted series keep their row (now with no alarm) so they stay muted if they come back.
+    const forget = plan.remove.filter((m) => !m.keepMemory).map((m) => m.series_key);
+    if (forget.length) await rest(`toolbox_calendar_series?series_key=${inList(forget)}`, { method: 'DELETE' });
+  }
 }
 
 // ---------- lease, so overlapping triggers never run two syncs at once ----------

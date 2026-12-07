@@ -28,6 +28,7 @@ Lists every alarm, including ones Tyler set on the phone himself. Each alarm has
 - `fire_at`: one-time alarms, UTC
 - `fire_at_phone_local`: the same time, readable, in the phone's timezone
 - `time` and `days`: repeating alarms
+- `skip_dates`: repeating alarms, phone-local dates Tyler skipped; `calendar_skip_dates`: dates the calendar sync skipped (read-only)
 - `enabled`, `sound_id`, `volume`, `ramp_seconds`, `vibrate`, `snooze_minutes`
 - `source`: `agent` or `phone`
 
@@ -44,6 +45,7 @@ Optional fields:
 - `ramp_seconds`: fade in over this many seconds, 0-600, default 0
 - `vibrate`: default true
 - `snooze_minutes`: 1-60, default 9
+- `skip_dates`: repeating alarms only, a list of dates like `"2026-12-09"` it should not ring on. It replaces the whole list.
 
 `update_alarm`
 Pass `id` plus only the fields to change. Turn an alarm off with `enabled: false` and back on with `enabled: true`.
@@ -97,11 +99,15 @@ Call `ring_phone`. If he says he found it, call `stop_ringing`. Separately, the 
 
 ## Calendar meeting alarms (the server does this, not you)
 
-The Toolbox API server puts an alarm on the phone 10 minutes before every meeting on Tyler's calendars (Onya and personal) that has at least one other person and that he hasn't declined. Recurring meetings get one alarm per occurrence. Snooze is 9 minutes. It runs:
+The Toolbox API server puts an alarm on the phone 10 minutes before every meeting on Tyler's calendars (Onya and personal) that has at least one other person and that he hasn't declined. Snooze is 9 minutes. It runs:
 - within seconds of any change on either calendar (Google notifies the server)
 - every day at 5:00 AM Arizona time, as a full check
 
 It looks 30 days ahead. A meeting on both calendars gets one alarm, labeled for Onya. Labels look like `Cal (Onya): <title>` or `Cal (Tyler): <title>`, and these alarms have `source: "calendar"`.
+
+Recurring meetings that repeat every week (or every day) get one repeating alarm per series. A cancelled, declined or moved occurrence becomes a date in the alarm's `calendar_skip_dates`, and a moved one also gets its own one-time alarm at the new time. Every-other-week, monthly, not-yet-started and soon-ending series get one-time alarms per occurrence instead.
+
+When Tyler switches off a repeating alarm on the phone, the app asks: skip just the next one (added to `skip_dates`), or turn it off for good (`enabled: false`, and the sync leaves it off and makes no alarms for that meeting).
 
 Rules for you:
 - Don't create, move or delete `Cal (` alarms yourself. The server owns them.

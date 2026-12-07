@@ -55,6 +55,7 @@ The server puts an alarm 10 minutes before every meeting with other people (not 
 - Vercel Cron calls `GET /api/cron/calendar` daily at 12:00 UTC (5:00 Arizona) with `CRON_SECRET`. It renews the push channels and runs a full sync.
 - `toolbox_calendar_alarms` maps each meeting (`iCalUID|original start`) to its alarm. A meeting on several calendars gets one alarm, named for the calendar with the lowest `priority`. An alarm deleted on the phone stays deleted unless the meeting moves.
 - Agent endpoints: `GET /api/calendar` (status), `POST /api/calendar/sync` (force). MCP: `calendar_status`, `sync_calendar`.
+- Weekly and daily series become one repeating alarm each (`toolbox_calendar_series`, logic in `server/lib/calendarSeries.js`). Cancelled, declined or moved occurrences go into the alarm's `calendar_skip_dates`; the owner's own skips are `skip_dates`. This only turns on once the phone reports app version 1.0.4 or later, since older apps ignore skip dates.
 - To add a calendar: connect it in Composio, then insert a row into `toolbox_calendars` (id, label, email, priority).
 
 One-time alarms take `fire_at` with an explicit UTC offset. Repeating alarms take `time` ("HH:MM") and `days` (1-7 with 1 = Monday, `mon`..`sun`, or `weekdays`, `weekends`, `daily`) in the phone's local time.

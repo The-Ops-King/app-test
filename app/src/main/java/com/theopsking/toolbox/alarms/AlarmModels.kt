@@ -7,7 +7,9 @@ import java.time.Instant
 /**
  * One alarm, mirroring the server's toolbox_alarms row.
  * kind "once": rings at [fireAt] (epoch millis). kind "repeat": rings at [time]
- * ("HH:mm", phone-local) on [days] (ISO weekdays, 1 = Monday).
+ * ("HH:mm", phone-local) on [days] (ISO weekdays, 1 = Monday), except on the
+ * phone-local dates ("yyyy-MM-dd") in [skipDates] (the owner's "just this once") and
+ * [calendarSkipDates] (set by the server's calendar sync for cancelled or moved meetings).
  */
 data class Alarm(
     val id: String,
@@ -22,8 +24,13 @@ data class Alarm(
     val rampSeconds: Int = 0,
     val vibrate: Boolean = true,
     val snoozeMinutes: Int = 9,
+    val skipDates: List<String> = emptyList(),
+    val calendarSkipDates: List<String> = emptyList(),
+    val source: String? = null,
 ) {
     val isRepeating get() = kind == "repeat"
+    val isFromCalendar get() = source == "calendar"
+    fun skips(date: String) = date in skipDates || date in calendarSkipDates
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -38,6 +45,9 @@ data class Alarm(
         put("ramp_seconds", rampSeconds)
         put("vibrate", vibrate)
         put("snooze_minutes", snoozeMinutes)
+        put("skip_dates", JSONArray(skipDates))
+        put("calendar_skip_dates", JSONArray(calendarSkipDates))
+        put("source", source ?: JSONObject.NULL)
     }
 
     /** Body for the server's create/update endpoints (they reject unknown fields). */
@@ -46,6 +56,7 @@ data class Alarm(
         if (isRepeating) {
             put("time", time)
             put("days", JSONArray(days))
+            put("skip_dates", JSONArray(skipDates))
         } else {
             put("fire_at", Instant.ofEpochMilli(fireAt!!).toString())
         }
@@ -73,6 +84,9 @@ data class Alarm(
                 rampSeconds = o.optInt("ramp_seconds", 0),
                 vibrate = o.optBoolean("vibrate", true),
                 snoozeMinutes = o.optInt("snooze_minutes", 9),
+                skipDates = o.optStringList("skip_dates"),
+                calendarSkipDates = o.optStringList("calendar_skip_dates"),
+                source = o.optNullableString("source"),
             )
         }
 
@@ -122,3 +136,8 @@ data class PendingOp(val op: String, val alarm: Alarm) {
 
 internal fun JSONObject.optNullableString(key: String): String? =
     if (!has(key) || isNull(key)) null else getString(key)
+
+internal fun JSONObject.optStringList(key: String): List<String> {
+    val a = optJSONArray(key) ?: return emptyList()
+    return List(a.length()) { a.getString(it) }
+}

@@ -37,6 +37,26 @@ object AlarmActions {
         save(context, next)
     }
 
+    /**
+     * "Just this once" for a repeating alarm: skips its next ring and keeps it on.
+     * Returns the skipped date, or null if the alarm has no upcoming ring.
+     */
+    fun skipNext(context: Context, alarm: Alarm): LocalDate? {
+        val zone = ZoneId.systemDefault()
+        val next = NextFire.after(alarm.copy(enabled = true), java.time.Instant.now(), zone) ?: return null
+        val date = java.time.Instant.ofEpochMilli(next).atZone(zone).toLocalDate()
+        val today = LocalDate.now(zone).toString()
+        val kept = alarm.skipDates.filter { it >= today } // past skips are no longer needed
+        save(context, alarm.copy(enabled = true, skipDates = (kept + date.toString()).distinct().sorted()))
+        return date
+    }
+
+    /** Undoes the owner's upcoming skips (the calendar's own skips stay). */
+    fun clearSkips(context: Context, alarm: Alarm) {
+        val today = LocalDate.now(ZoneId.systemDefault()).toString()
+        save(context, alarm.copy(skipDates = alarm.skipDates.filter { it < today }))
+    }
+
     /** The given time on [date], or the next time it comes up from now when [date] is null. */
     fun nextOccurrence(time: LocalTime, date: LocalDate?, zone: ZoneId = ZoneId.systemDefault()): Long {
         val now = ZonedDateTime.now(zone)
