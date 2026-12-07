@@ -4,8 +4,9 @@ import { LEAD_MINUTES, WINDOW_DAYS, alarmLabel, eventKey, qualifies } from './ca
 //
 // The app's repeating alarms are "these weekdays at this phone-local time", plus dates
 // to skip. So a series qualifies only if its rule is plain weekly or daily (every week,
-// not every other week), it has already started, and it doesn't end inside the window.
-// Everything else stays as one-time alarms per occurrence.
+// not every other week), it starts within the window, and it doesn't end inside it.
+// Days before a series starts are skip dates, so a meeting booked today for next week
+// gets its repeating alarm today. Everything else stays as one-time alarms.
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -113,7 +114,8 @@ export function weeklyRule(recurrence) {
  * instances: this series' occurrences in the window as Google lists them (cancelled
  * ones are simply absent). Each expected occurrence is then:
  *  - there, unchanged, and a meeting that qualifies: covered by the repeating alarm
- *  - missing, declined, or no longer with other people: a calendar skip date
+ *  - missing (cancelled, or before the series starts), declined, or no longer with
+ *    other people: a calendar skip date
  *  - moved: a calendar skip date (the moved occurrence gets its own one-time alarm)
  */
 export function planSeries({ calendar, master, instances, ownEmails, phoneTz, now }) {
@@ -122,7 +124,7 @@ export function planSeries({ calendar, master, instances, ownEmails, phoneTz, no
   if (!rule) return null;
   const windowEnd = now + WINDOW_DAYS * DAY;
   const dtstart = Date.parse(master.start.dateTime);
-  if (Number.isNaN(dtstart) || dtstart > now) return null; // not started yet: ring per occurrence until it does
+  if (Number.isNaN(dtstart) || dtstart > windowEnd) return null; // starts later: picked up once it's in the window
   if (rule.until != null && rule.until < windowEnd) return null; // ends soon: per occurrence
 
   const eventTz = master.start.timeZone || phoneTz;
@@ -130,13 +132,14 @@ export function planSeries({ calendar, master, instances, ownEmails, phoneTz, no
   const startTime = `${start.time}:${start.seconds}`;
   const days = rule.days ?? new Set([start.weekday]);
 
-  // Every occurrence the rule produces in the window, from the series' own clock.
+  // Every day the repeating alarm would ring in the window, from the series' own clock.
+  // Days before the series starts have no instance, so they become skip dates below.
   const expected = [];
   const first = partsIn(eventTz, now).date;
   for (let date = addDays(first, -1); ; date = addDays(date, 1)) {
     const occ = zonedToUtc(date, startTime, eventTz);
     if (occ > windowEnd + DAY) break;
-    if (!days.has(weekdayOf(date)) || occ < dtstart) continue;
+    if (!days.has(weekdayOf(date))) continue;
     const fire = occ - LEAD_MINUTES * MIN;
     if (fire <= now || occ > windowEnd) continue;
     expected.push({ occ, fire, local: partsIn(phoneTz, fire) });

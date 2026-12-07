@@ -77,12 +77,25 @@ test('cancelled, declined and moved occurrences become skip dates', () => {
   assert.deepEqual([...desired.values()].map((w) => w.fire_at), ['2026-12-11T15:50:00.000Z']);
 });
 
+test('a series booked to start later in the window skips the days before it', () => {
+  const plan = planSeries({
+    calendar: ONYA,
+    master: master({ start: { dateTime: '2026-12-14T07:00:00-07:00', timeZone: PHX } }),
+    instances: occurrences('2026-12-14', '2027-01-08'),
+    ownEmails: own, phoneTz: PHX, now: NOW,
+  });
+  assert.equal(plan.time_of_day, '06:50');
+  assert.deepEqual(plan.days, [1, 2, 3, 4, 5]);
+  assert.ok(plan.calendar_skip_dates.length > 0);
+  assert.ok(plan.calendar_skip_dates.every((d) => d < '2026-12-14'), plan.calendar_skip_dates.join());
+});
+
 test('series that can\'t be one repeating alarm stay per occurrence', () => {
   const inst = occurrences('2026-12-07', '2027-01-08');
   const run = (m) => planSeries({ calendar: ONYA, master: m, instances: inst, ownEmails: own, phoneTz: PHX, now: NOW });
   assert.equal(run(master({ recurrence: ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO'] })), null, 'every other week');
   assert.equal(run(master({ recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261220T000000Z'] })), null, 'ends in window');
-  assert.equal(run(master({ start: { dateTime: '2026-12-14T07:00:00-07:00', timeZone: PHX } })), null, 'not started');
+  assert.equal(run(master({ start: { dateTime: '2027-02-01T07:00:00-07:00', timeZone: PHX } })), null, 'starts after the window');
   assert.equal(run(master({ status: 'cancelled' })), null);
   assert.equal(
     planSeries({ calendar: ONYA, master: master(), instances: inst.map((e) => ({ ...e, attendees: [people[0]] })), ownEmails: own, phoneTz: PHX, now: NOW }),
