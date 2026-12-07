@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { HttpError, sameSecret, sha256 } from './http.js';
 import { SNOOZE_MINUTES, WINDOW_DAYS, alarmIdFor, desiredAlarms, planChanges } from './calendar.js';
-import { calendarAccounts, execute } from './composio.js';
+import { calendarAccounts, execute, visibleToolkits } from './composio.js';
 import { pokePhone, rest } from './supabase.js';
 
 export const PUBLIC_URL = process.env.TOOLBOX_PUBLIC_URL || 'https://toolbox-api-jtylerray.vercel.app';
@@ -42,7 +42,11 @@ async function resolveAccounts(calendars) {
     if (c.composio_account_id) continue;
     const account = byEmail.get(c.email.toLowerCase());
     if (!account) {
-      const found = seen.length ? `Found: ${seen.join('; ')}` : 'This Composio API key sees no active Google Calendar connections.';
+      let found = `Found: ${seen.join('; ')}`;
+      if (!seen.length) {
+        const toolkits = await visibleToolkits().catch((e) => [`(could not list: ${e.message})`]);
+        found = `This Composio API key sees no active Google Calendar connections. Active connections it can see: ${toolkits.join(', ') || 'none'}. The key is probably from a different Composio project than the connections.`;
+      }
       throw new HttpError(502, `no active Composio Google Calendar connection for "${c.label}". ${found}`);
     }
     c.composio_account_id = account.id;

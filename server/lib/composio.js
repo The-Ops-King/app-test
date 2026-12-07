@@ -43,6 +43,12 @@ export async function calendarAccounts() {
   return out;
 }
 
+/** For error messages: which toolkits this key can see any active connection for. */
+export async function visibleToolkits() {
+  const res = await call('/connected_accounts?statuses=ACTIVE&limit=100');
+  return [...new Set((res?.items ?? []).map((a) => a.toolkit?.slug).filter(Boolean))];
+}
+
 /** Runs one Composio tool for one connected account and returns its data. */
 export async function execute(slug, account, args) {
   const res = await call(`/tools/execute/${slug}`, {
