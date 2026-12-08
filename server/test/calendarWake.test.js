@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { meetingStarts, planWake, wakeLabel, wakeTimes } from '../lib/calendarWake.js';
+import { meetingSpans } from '../lib/calendar.js';
+import { planWake, wakeLabel, wakeTimes } from '../lib/calendarWake.js';
 
 const PHX = 'America/Phoenix';
 const NOW = Date.parse('2026-12-07T12:00:00-07:00'); // Monday noon, Arizona
@@ -37,13 +38,13 @@ test('first meeting at 7:00 or later, or a wake-up already past: none', () => {
   assert.equal(wakeTimes([at('2026-12-08T06:05'), at('2026-12-08T06:55')], PHX, morning).length, 0);
 });
 
-test('meetingStarts follows the meeting rules and counts shared meetings once', () => {
+test('meetingSpans follows the meeting rules and counts shared meetings once', () => {
   const shared = ev('2026-12-08T06:45');
   const sources = [
     { calendar: TYLER, events: [{ ...shared, attendees: people('me@tyler.test') }, ev('2026-12-09T06:00', { attendees: [people('me@tyler.test')[0]] })] },
     { calendar: ONYA, events: [shared, ev('2026-12-10T06:00', { attendees: [{ ...people('me@onya.test')[0], responseStatus: 'declined' }, { email: 'x@y.z' }] })] },
   ];
-  const m = meetingStarts(sources, NOW);
+  const m = meetingSpans(sources, NOW);
   assert.equal(m.length, 1, 'alone, declined and duplicate meetings drop out');
   assert.equal(m[0].calendar_id, 'onya');
 });

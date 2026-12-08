@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alarmIdFor, alarmLabel, desiredAlarms, eventKey, planChanges, qualifies } from '../lib/calendar.js';
+import { alarmIdFor, alarmLabel, desiredAlarms, eventKey, leadPicker, meetingSpans, planChanges, qualifies } from '../lib/calendar.js';
 
 const NOW = Date.parse('2026-12-07T12:00:00-07:00');
 const ONYA = { id: 'onya', label: 'Onya', email: 'me@onya.test', priority: 10 };
@@ -91,7 +91,7 @@ test('alarmIdFor is a stable UUID', () => {
 });
 
 test('planChanges', () => {
-  const want = (key, fire, label = `Cal (Onya): ${key}`) => ({ event_key: key, calendar_id: 'onya', label, starts_at: fire, fire_at: fire });
+  const want = (key, fire, label = `Cal (Onya): ${key}`, starts = fire) => ({ event_key: key, calendar_id: 'onya', label, starts_at: starts, fire_at: fire });
   const desired = new Map(
     [
       want('new', '2026-12-08T16:00:00Z'),
@@ -100,22 +100,54 @@ test('planChanges', () => {
       want('renamed', '2026-12-08T20:00:00Z', 'Cal (Onya): New name'),
       want('deleted', '2026-12-08T21:00:00Z'),
       want('deleted-moved', '2026-12-09T15:00:00Z'),
+      // Same meeting start, but now back to back: alarm 1 minute before instead of 10.
+      want('retimed', '2026-12-08T23:09:00Z', undefined, '2026-12-08T23:10:00Z'),
+      want('deleted-retimed', '2026-12-09T16:09:00Z', undefined, '2026-12-09T16:10:00Z'),
     ].map((w) => [w.event_key, w]),
   );
-  const had = (key, fire, alarm_id = `a-${key}`, label = `Cal (Onya): ${key}`) => ({ event_key: key, calendar_id: 'onya', label, fire_at: fire, alarm_id });
+  const had = (key, fire, alarm_id = `a-${key}`, label = `Cal (Onya): ${key}`, starts = fire) => ({ event_key: key, calendar_id: 'onya', label, starts_at: starts, fire_at: fire, alarm_id });
   const mappings = [
     had('same', '2026-12-08T17:00:00Z'),
     had('moved', '2026-12-08T18:00:00Z'),
     had('renamed', '2026-12-08T20:00:00Z'),
     had('deleted', '2026-12-08T21:00:00Z', null),
     had('deleted-moved', '2026-12-08T22:00:00Z', null),
+    had('retimed', '2026-12-08T23:00:00Z', undefined, undefined, '2026-12-08T23:10:00Z'),
+    had('deleted-retimed', '2026-12-09T16:00:00Z', null, undefined, '2026-12-09T16:10:00Z'),
     had('cancelled', '2026-12-10T16:00:00Z'),
     had('ringing-now', '2026-12-07T18:55:00Z'), // fired 5 minutes ago, meeting no longer listed
     had('old', '2026-12-05T16:00:00Z'),
   ];
   const plan = planChanges(desired, mappings, NOW);
-  assert.deepEqual(plan.create.map((w) => w.event_key), ['new', 'deleted-moved']);
-  assert.deepEqual(plan.update.map((u) => [u.event_key, u.moved]), [['moved', true], ['renamed', false]]);
+  assert.deepEqual(plan.create.map((w) => w.event_key), ['new', 'deleted-moved'], 'a deleted alarm only comes back if the meeting moves');
+  assert.deepEqual(
+    plan.update.map((u) => [u.event_key, u.moved, u.retimed]),
+    [['moved', true, true], ['renamed', false, false], ['retimed', false, true]],
+  );
   assert.deepEqual(plan.remove.map((m) => m.event_key), ['cancelled']);
   assert.deepEqual(plan.forget.map((m) => m.event_key), ['old']);
+});
+
+test('back to back: 1 minute before when the 10-minute alarm would ring mid-meeting', () => {
+  const at = (id, start, end, over = {}) =>
+    meeting({ id, iCalUID: `${id}@google.com`, summary: id, start: { dateTime: `${start}-07:00` }, end: { dateTime: `${end}-07:00` }, ...over });
+  const events = [
+    at('a', '2026-12-08T09:00', '2026-12-08T09:30'),
+    at('b', '2026-12-08T09:30', '2026-12-08T10:00'), // straight after a
+    at('c', '2026-12-08T10:05', '2026-12-08T10:30'), // 5-minute gap: 9:55 is still in b
+    at('d', '2026-12-08T10:45', '2026-12-08T11:00'), // 15-minute gap: 10:35 is free
+    at('e', '2026-12-08T10:55', '2026-12-08T11:30'), // double-booked: 10:45 is inside d
+    at('f', '2026-12-08T12:30', '2026-12-08T13:00'),
+    at('solo', '2026-12-08T13:00', '2026-12-08T14:00', { attendees: [{ email: 'me@onya.test', self: true }] }),
+    at('g', '2026-12-08T13:30', '2026-12-08T14:00'), // during a solo block only: not a meeting
+    at('declined', '2026-12-08T14:00', '2026-12-08T15:00', { attendees: [{ email: 'me@onya.test', self: true, responseStatus: 'declined' }, { email: 'x@y.z' }] }),
+    at('h', '2026-12-08T14:30', '2026-12-08T15:00'), // during a declined meeting: not in a meeting
+  ];
+  const sources = [{ calendar: ONYA, events }];
+  const leadOf = leadPicker(meetingSpans(sources, NOW));
+  const fires = Object.fromEntries(
+    [...desiredAlarms(sources, NOW, { leadOf }).values()].map((w) => [w.label.slice(12), new Date(w.fire_at).toISOString().slice(11, 16)]),
+  );
+  // UTC times; Phoenix is UTC-7.
+  assert.deepEqual(fires, { a: '15:50', b: '16:29', c: '17:04', d: '17:35', e: '17:54', f: '19:20', g: '20:20', h: '21:20' });
 });

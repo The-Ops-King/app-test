@@ -49,7 +49,7 @@ Base URL: `https://toolbox-api-jtylerray.vercel.app`. Every call needs `Authoriz
 
 ### Calendar meeting alarms
 
-The server puts an alarm 10 minutes before every meeting with other people (not declined, not all-day) on the calendars listed in `toolbox_calendars`, up to 30 days ahead, recurring meetings included. Calendars are read through Composio (`COMPOSIO_API_KEY`); each row is matched to its Composio connection by email.
+The server puts an alarm 10 minutes before every meeting with other people (not declined, not all-day) on the calendars listed in `toolbox_calendars`, up to 30 days ahead, recurring meetings included. If the 10-minute alarm would ring during another such meeting, it rings 1 minute before instead (`leadPicker` in `server/lib/calendar.js`); a recurring meeting whose warning differs by day repeats at its usual time and gets one-time alarms on the other days. Calendars are read through Composio (`COMPOSIO_API_KEY`); each row is matched to its Composio connection by email.
 
 - Google push channels call `POST /api/calendar/notify` on every change; the per-channel token is checked against `channel_token_hash`.
 - Vercel Cron calls `GET /api/cron/calendar` daily at 12:00 UTC (5:00 Arizona) with `CRON_SECRET`. It renews the push channels and runs a full sync.

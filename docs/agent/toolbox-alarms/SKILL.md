@@ -99,7 +99,7 @@ Call `ring_phone`. If he says he found it, call `stop_ringing`. Separately, the 
 
 ## Calendar meeting alarms (the server does this, not you)
 
-The Toolbox API server puts an alarm on the phone 10 minutes before every meeting on Tyler's calendars (Onya and personal) that has at least one other person and that he hasn't declined. Snooze is 9 minutes. It runs:
+The Toolbox API server puts an alarm on the phone 10 minutes before every meeting on Tyler's calendars (Onya and personal) that has at least one other person and that Tyler hasn't declined. If that 10-minute alarm would ring while another such meeting is still going (back to back, a short gap, or double-booked), it rings 1 minute before instead. Snooze is 9 minutes. It runs:
 - within seconds of any change on either calendar (Google notifies the server)
 - every day at 5:00 AM Arizona time, as a full check
 

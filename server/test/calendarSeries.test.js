@@ -156,3 +156,32 @@ test('series mode needs the app version that understands skip dates', () => {
   assert.equal(appSupportsSeries('1.0.4'), true);
   assert.equal(appSupportsSeries(null), false);
 });
+
+test('back to back on some days: usual time repeats, the other days are one-time', async () => {
+  const { leadPicker, meetingSpans } = await import('../lib/calendar.js');
+  const daily = occurrences('2026-12-07', '2027-01-08').map((e) => ({ ...e, end: { dateTime: new Date(Date.parse(e.start.dateTime) + 15 * 60_000).toISOString() } }));
+  // A 6:45-7:00 meeting right before it, on Mondays and Wednesdays only.
+  const pre = occurrences('2026-12-07', '2027-01-08', { days: [1, 3], time: '06:45:00', uid: 'pre@google.com', id: 'pre' })
+    .map((e) => ({ ...e, summary: 'Pre', end: { dateTime: new Date(Date.parse(e.start.dateTime) + 15 * 60_000).toISOString() } }));
+  const sources = [{ calendar: ONYA, events: [...daily, ...pre] }];
+  const leadOf = leadPicker(meetingSpans(sources, NOW));
+
+  const plan = planSeries({ calendar: ONYA, master: master(), instances: daily, ownEmails: own, phoneTz: PHX, now: NOW, leadOf });
+  assert.equal(plan.time_of_day, '06:50', 'Tue, Thu, Fri are the usual');
+  assert.deepEqual(plan.days, [1, 2, 3, 4, 5]);
+  assert.ok(plan.calendar_skip_dates.includes('2026-12-09') && plan.calendar_skip_dates.includes('2026-12-14'));
+  assert.ok(!plan.calendar_skip_dates.includes('2026-12-08'));
+
+  const desired = desiredAlarms([{ calendar: ONYA, events: daily }], NOW, { covered: new Set(plan.covered), leadOf });
+  const fires = [...desired.values()].map((w) => w.fire_at);
+  assert.ok(fires.includes('2026-12-09T13:59:00.000Z'), 'Wednesday rings 6:59 as a one-time alarm');
+  assert.ok(fires.every((f) => f.endsWith('13:59:00.000Z')));
+
+  // Back to back every weekday: the repeating alarm itself moves to 6:59.
+  const everyDay = occurrences('2026-12-07', '2027-01-08', { time: '06:45:00', uid: 'pre@google.com', id: 'pre' })
+    .map((e) => ({ ...e, summary: 'Pre', end: { dateTime: new Date(Date.parse(e.start.dateTime) + 15 * 60_000).toISOString() } }));
+  const leadAll = leadPicker(meetingSpans([{ calendar: ONYA, events: [...daily, ...everyDay] }], NOW));
+  const all = planSeries({ calendar: ONYA, master: master(), instances: daily, ownEmails: own, phoneTz: PHX, now: NOW, leadOf: leadAll });
+  assert.equal(all.time_of_day, '06:59');
+  assert.deepEqual(all.calendar_skip_dates, []);
+});

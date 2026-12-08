@@ -1,5 +1,5 @@
-import { WINDOW_DAYS, eventKey, qualifies } from './calendar.js';
-import { addDays, partsIn, weekdayOf, zonedToUtc } from './calendarSeries.js';
+import { WINDOW_DAYS } from './calendar.js';
+import { addDays, mostCommon, partsIn, weekdayOf, zonedToUtc } from './calendarSeries.js';
 
 // Pure rules for the wake-up alarm. No I/O.
 //
@@ -26,30 +26,9 @@ function clock(time) {
 export const wakeLabel = (meetingTime) => `Wake up: first meeting at ${clock(meetingTime)}`;
 
 /**
- * Every meeting that gets a meeting alarm, once each (a meeting on several calendars is
- * counted from the calendar with the lowest priority number). Includes meetings earlier
- * today that already started, so a day's "first meeting" really is the first.
+ * The wake-ups still ahead: one per day whose first meeting starts before 7:00.
+ * meetings: meetingSpans() from calendar.js.
  */
-export function meetingStarts(sources, now = Date.now()) {
-  const ownEmails = new Set(sources.map((s) => String(s.calendar.email).toLowerCase()));
-  const ordered = [...sources].sort((a, b) => a.calendar.priority - b.calendar.priority);
-  const seen = new Set();
-  const out = [];
-  for (const { calendar, events } of ordered) {
-    for (const ev of events) {
-      if (!qualifies(ev, ownEmails)) continue;
-      const start = Date.parse(ev.start.dateTime);
-      if (Number.isNaN(start) || start < now - DAY || start > now + WINDOW_DAYS * DAY) continue;
-      const key = eventKey(ev);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ calendar_id: calendar.id, start });
-    }
-  }
-  return out;
-}
-
-/** The wake-ups still ahead: one per day whose first meeting starts before 7:00. */
 export function wakeTimes(meetings, phoneTz, now = Date.now()) {
   const first = new Map(); // meeting's local date -> earliest meeting
   for (const m of meetings) {
@@ -77,13 +56,6 @@ export function wakeTimes(meetings, phoneTz, now = Date.now()) {
   }
   return out.sort((a, b) => a.fire_at.localeCompare(b.fire_at));
 }
-
-const mostCommon = (values) => {
-  const counts = new Map();
-  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
-  // Ties go to the earliest (times and ids sort as text).
-  return [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))[0]?.[0];
-};
 
 /**
  * Splits wake-ups into at most one repeating alarm and one-time alarms.

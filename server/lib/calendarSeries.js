@@ -56,6 +56,15 @@ export function zonedToUtc(date, time, tz) {
   return t;
 }
 
+/** The value seen most often; ties go to the one that sorts first. */
+export function mostCommon(values) {
+  const counts = new Map();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))[0]?.[0];
+}
+
+const usualLead = () => LEAD_MINUTES;
+
 export function addDays(date, n) {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
@@ -117,8 +126,11 @@ export function weeklyRule(recurrence) {
  *  - missing (cancelled, or before the series starts), declined, or no longer with
  *    other people: a calendar skip date
  *  - moved: a calendar skip date (the moved occurrence gets its own one-time alarm)
+ *  - ringing at a different time than usual (see leadOf): a calendar skip date, and
+ *    a one-time alarm at its own time
+ * leadOf: (key, startMs) -> minutes of warning; 10 if not given.
  */
-export function planSeries({ calendar, master, instances, ownEmails, phoneTz, now }) {
+export function planSeries({ calendar, master, instances, ownEmails, phoneTz, now, leadOf = usualLead }) {
   if (!master?.start?.dateTime || master.status === 'cancelled') return null;
   const rule = weeklyRule(master.recurrence);
   if (!rule) return null;
@@ -134,46 +146,55 @@ export function planSeries({ calendar, master, instances, ownEmails, phoneTz, no
 
   // Every day the repeating alarm would ring in the window, from the series' own clock.
   // Days before the series starts have no instance, so they become skip dates below.
+  const uid = master.iCalUID || master.id;
   const expected = [];
   const first = partsIn(eventTz, now).date;
   for (let date = addDays(first, -1); ; date = addDays(date, 1)) {
     const occ = zonedToUtc(date, startTime, eventTz);
     if (occ > windowEnd + DAY) break;
-    if (!days.has(weekdayOf(date))) continue;
-    const fire = occ - LEAD_MINUTES * MIN;
-    if (fire <= now || occ > windowEnd) continue;
-    expected.push({ occ, fire, local: partsIn(phoneTz, fire) });
+    if (!days.has(weekdayOf(date)) || occ > windowEnd) continue;
+    const key = `${uid}|${new Date(occ).toISOString()}`;
+    const fire = occ - leadOf(key, occ) * MIN;
+    if (fire <= now) continue;
+    expected.push({ key, occ, local: partsIn(phoneTz, fire), meetingTime: partsIn(phoneTz, occ).time });
   }
   if (!expected.length) return null;
 
-  // One phone-local time for the alarm. If a DST change makes it differ across the
-  // window (event zone vs phone zone), ring per occurrence until it settles.
-  const times = new Set(expected.map((e) => e.local.time));
-  if (times.size !== 1) return null;
+  // The meeting must sit at one phone-local time. If a DST change makes it differ across
+  // the window (event zone vs phone zone), ring per occurrence until it settles.
+  if (new Set(expected.map((e) => e.meetingTime)).size !== 1) return null;
 
   const byKey = new Map(instances.map((ev) => [eventKey(ev), ev]));
-  const uid = master.iCalUID || master.id;
-  const covered = [];
+  const ringing = [];
   const skips = new Set();
   let titleFrom = null;
   for (const e of expected) {
-    const key = `${uid}|${new Date(e.occ).toISOString()}`;
-    const inst = byKey.get(key);
+    const inst = byKey.get(e.key);
     const moved = inst && Date.parse(inst.start?.dateTime) !== e.occ;
     if (!inst || moved || !qualifies(inst, ownEmails)) {
       skips.add(e.local.date);
       continue;
     }
-    covered.push(key);
+    ringing.push(e);
     titleFrom ??= inst;
   }
-  if (!covered.length) return null; // nothing would ring; moved ones still get one-time alarms
+  if (!ringing.length) return null; // nothing would ring; moved ones still get one-time alarms
+
+  // The warning can differ by day (1 minute when it runs straight on from another
+  // meeting). The most common alarm time repeats; other days are skipped on it and
+  // get one-time alarms at their own time.
+  const time = mostCommon(ringing.map((e) => e.local.time));
+  const covered = [];
+  for (const e of ringing) {
+    if (e.local.time === time) covered.push(e.key);
+    else skips.add(e.local.date);
+  }
 
   return {
     series_key: uid,
     calendar_id: calendar.id,
     label: alarmLabel(calendar.label, titleFrom.summary),
-    time_of_day: [...times][0],
+    time_of_day: time,
     days: [...new Set(expected.map((e) => e.local.weekday))].sort((a, b) => a - b),
     calendar_skip_dates: [...skips].sort(),
     covered,
@@ -185,7 +206,7 @@ export function planSeries({ calendar, master, instances, ownEmails, phoneTz, no
  * the calendar with the lowest priority number.
  * sources: [{ calendar, events, masters: Map(id -> master) }]
  */
-export function planAllSeries(sources, phoneTz, now = Date.now()) {
+export function planAllSeries(sources, phoneTz, now = Date.now(), leadOf = usualLead) {
   const ownEmails = new Set(sources.map((s) => String(s.calendar.email).toLowerCase()));
   const ordered = [...sources].sort((a, b) => a.calendar.priority - b.calendar.priority);
   const series = new Map();
@@ -201,7 +222,7 @@ export function planAllSeries(sources, phoneTz, now = Date.now()) {
       const master = masters.get(masterId);
       const uid = master?.iCalUID || masterId;
       if (series.has(uid)) continue;
-      const plan = planSeries({ calendar, master, instances, ownEmails, phoneTz, now });
+      const plan = planSeries({ calendar, master, instances, ownEmails, phoneTz, now, leadOf });
       if (!plan) continue;
       series.set(uid, plan);
       plan.covered.forEach((k) => covered.add(k));

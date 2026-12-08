@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { HttpError, sameSecret, sha256 } from './http.js';
-import { SNOOZE_MINUTES, WINDOW_DAYS, alarmIdFor, desiredAlarms, planChanges } from './calendar.js';
+import { SNOOZE_MINUTES, WINDOW_DAYS, alarmIdFor, desiredAlarms, leadPicker, meetingSpans, planChanges } from './calendar.js';
 import { appSupportsSeries, planAllSeries, planSeriesChanges } from './calendarSeries.js';
-import { WAKE_SERIES_KEY, meetingStarts, planWake, wakeTimes } from './calendarWake.js';
+import { WAKE_SERIES_KEY, planWake, wakeTimes } from './calendarWake.js';
 import { calendarAccounts, execute, visibleToolkits } from './composio.js';
 import { pokePhone, rest } from './supabase.js';
 
@@ -12,7 +12,7 @@ const MAX_PASSES = 3;
 const CHANNEL_TTL_SECONDS = 30 * 86_400; // Google may cap this lower; we renew from the real expiry
 const RENEW_BEFORE_MS = 3 * 86_400_000;
 const EVENT_FIELDS =
-  'items(id,iCalUID,status,summary,start,originalStartTime,recurringEventId,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
+  'items(id,iCalUID,status,summary,start,end,originalStartTime,recurringEventId,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
 const SERIES_FIELDS = 'items(id,iCalUID,status,summary,start,recurrence),nextPageToken';
 const DEFAULT_PHONE_TZ = 'America/Phoenix';
 
@@ -150,15 +150,18 @@ async function syncOnce() {
       ? (await rest(`toolbox_alarms?id=${inList(seriesAlarmIds)}&select=id,enabled`)).map((a) => [a.id, a.enabled])
       : [],
   );
-  const { series, covered } = seriesMode ? planAllSeries(sources, phoneTz, now) : { series: new Map(), covered: new Set() };
+  // Each meeting's warning: 10 minutes, or 1 if that would ring during another meeting.
+  const spans = meetingSpans(sources, now);
+  const leadOf = leadPicker(spans);
+  const { series, covered } = seriesMode ? planAllSeries(sources, phoneTz, now, leadOf) : { series: new Map(), covered: new Set() };
   // Wake-up before an early first meeting: a repeating alarm (if the phone can skip
   // dates) planned alongside the meeting series, plus one-time alarms for odd days.
-  const wake = planWake(wakeTimes(meetingStarts(sources, now), phoneTz, now), phoneTz, now, { repeating: seriesMode });
+  const wake = planWake(wakeTimes(spans, phoneTz, now), phoneTz, now, { repeating: seriesMode });
   if (wake.series) series.set(WAKE_SERIES_KEY, wake.series);
   const seriesPlan = planSeriesChanges(series, seriesMappings, enabledById);
   await applySeries(seriesPlan);
 
-  const desired = desiredAlarms(sources, now, { covered, mutedSeries: seriesPlan.muted });
+  const desired = desiredAlarms(sources, now, { covered, mutedSeries: seriesPlan.muted, leadOf });
   // Switching the repeating wake-up off for good means no wake-ups at all.
   if (!seriesPlan.muted.has(WAKE_SERIES_KEY)) for (const [k, w] of wake.once) desired.set(k, w);
   const mappings = await rest('toolbox_calendar_alarms?select=*');
@@ -185,13 +188,14 @@ async function syncOnce() {
 
   for (const u of plan.update) {
     const body = { label: u.label };
-    if (u.moved) Object.assign(body, { fire_at: u.fire_at, enabled: true });
+    if (u.retimed) body.fire_at = u.fire_at;
+    if (u.moved) body.enabled = true; // a meeting at a new time gets its alarm back
     await rest(`toolbox_alarms?id=eq.${u.alarm_id}`, { method: 'PATCH', body });
   }
 
   const upserts = [
     ...plan.create.map((w) => ({ ...w, alarm_id: alarmIdFor(w.event_key) })),
-    ...plan.update.map(({ moved, ...u }) => u),
+    ...plan.update.map(({ moved, retimed, ...u }) => u),
   ];
   if (upserts.length) {
     await rest('toolbox_calendar_alarms?on_conflict=event_key', {
@@ -231,7 +235,8 @@ async function syncOnce() {
     calendars: calendars.length,
     created: plan.create.length,
     moved: plan.update.filter((u) => u.moved).length,
-    relabeled: plan.update.filter((u) => !u.moved).length,
+    retimed: plan.update.filter((u) => u.retimed && !u.moved).length,
+    relabeled: plan.update.filter((u) => !u.moved && !u.retimed).length,
     removed: plan.remove.length,
     forgotten: plan.forget.length,
     series_mode: seriesMode,
