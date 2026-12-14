@@ -1,4 +1,4 @@
-import { WINDOW_DAYS } from './calendar.js';
+import { NORMAL_VOLUME, WINDOW_DAYS } from './calendar.js';
 import { addDays, mostCommon, partsIn, weekdayOf, zonedToUtc } from './calendarSeries.js';
 
 // Pure rules for the wake-up alarm. No I/O.
@@ -90,6 +90,7 @@ export function planWake(entries, phoneTz, now = Date.now(), { repeating = true 
         time_of_day: time,
         days,
         calendar_skip_dates: skips,
+        volume: NORMAL_VOLUME,
         covered: [],
       };
       rest = entries.filter((e) => !inSeries(e));
@@ -104,6 +105,7 @@ export function planWake(entries, phoneTz, now = Date.now(), { repeating = true 
       label: wakeLabel(e.meetingTime),
       starts_at: e.starts_at,
       fire_at: e.fire_at,
+      volume: NORMAL_VOLUME,
     });
   }
   return { series, once };

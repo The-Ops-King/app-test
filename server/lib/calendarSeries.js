@@ -1,4 +1,4 @@
-import { LEAD_MINUTES, WINDOW_DAYS, alarmLabel, eventKey, qualifies } from './calendar.js';
+import { LEAD_MINUTES, WINDOW_DAYS, alarmLabel, eventKey, qualifies, volumeFor } from './calendar.js';
 
 // Pure rules for turning a recurring meeting into one repeating alarm. No I/O.
 //
@@ -154,9 +154,10 @@ export function planSeries({ calendar, master, instances, ownEmails, phoneTz, no
     if (occ > windowEnd + DAY) break;
     if (!days.has(weekdayOf(date)) || occ > windowEnd) continue;
     const key = `${uid}|${new Date(occ).toISOString()}`;
-    const fire = occ - leadOf(key, occ) * MIN;
+    const lead = leadOf(key, occ);
+    const fire = occ - lead * MIN;
     if (fire <= now) continue;
-    expected.push({ key, occ, local: partsIn(phoneTz, fire), meetingTime: partsIn(phoneTz, occ).time });
+    expected.push({ key, occ, lead, local: partsIn(phoneTz, fire), meetingTime: partsIn(phoneTz, occ).time });
   }
   if (!expected.length) return null;
 
@@ -197,6 +198,7 @@ export function planSeries({ calendar, master, instances, ownEmails, phoneTz, no
     time_of_day: time,
     days: [...new Set(expected.map((e) => e.local.weekday))].sort((a, b) => a - b),
     calendar_skip_dates: [...skips].sort(),
+    volume: volumeFor(ringing.find((e) => e.local.time === time).lead),
     covered,
   };
 }
@@ -238,6 +240,7 @@ const sameList = (a = [], b = []) => a.length === b.length && a.every((x, i) => 
  * mappings: toolbox_calendar_series rows; enabledById: Map(alarm id -> enabled).
  * - new series: create
  * - changed time, days, title or skips: update (never touches on/off)
+ * - volume the rule wants changed: set it (revolumed); a hand-set volume otherwise stays
  * - owner deleted or switched off the alarm: muted; leave it, and remember it
  * - series gone (ended, cancelled, no longer weekly): remove; muted ones keep their memory
  */
@@ -260,7 +263,8 @@ export function planSeriesChanges(wanted, mappings, enabledById) {
       !sameList(had.days, want.days) ||
       !sameList(had.calendar_skip_dates, want.calendar_skip_dates) ||
       had.calendar_id !== want.calendar_id;
-    if (changed) plan.update.push({ ...want, alarm_id: had.alarm_id });
+    const revolumed = had.volume !== want.volume;
+    if (changed || revolumed) plan.update.push({ ...want, alarm_id: had.alarm_id, revolumed });
   }
   for (const had of mappings) {
     if (wanted.has(had.series_key)) continue;

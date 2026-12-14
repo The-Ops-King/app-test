@@ -274,3 +274,32 @@ test('wake-up: an early first meeting adds a wake-up 30 minutes before it', asyn
   assert.equal(db.toolbox_alarms.find((a) => a.id === wake.id).enabled, false);
   assert.equal(db.toolbox_alarms.filter((a) => a.label.startsWith('Wake up') && a.kind === 'once').length, 0);
 });
+
+test('back to back: quiet 1-minute alarm; a volume set by hand stays; old rows get the rule once', async () => {
+  const t = Date.now() + 5 * H;
+  const end = (ms) => ({ end: { dateTime: iso(ms) } });
+  calendarEvents.ca_onya = [meeting('first', t - H, end(t)), meeting('next', t, end(t + H))];
+
+  await runSync('test');
+  const next = db.toolbox_alarms.find((a) => a.label === 'Cal (Onya): Meeting next');
+  assert.equal(Date.parse(next.fire_at), t - 60_000);
+  assert.equal(next.volume, 25);
+  assert.equal(db.toolbox_alarms.find((a) => a.label === 'Cal (Onya): Meeting first').volume, 80);
+
+  // Owner turns it up on the phone: the next sync leaves it.
+  next.volume = 60;
+  await runSync('test');
+  assert.equal(next.volume, 60);
+
+  // A row from before volumes were tracked gets the rule's volume once.
+  db.toolbox_calendar_alarms.find((m) => m.event_key.includes('next')).volume = null;
+  const r = await runSync('test');
+  assert.equal(r.volume_set, 1);
+  assert.equal(next.volume, 25);
+
+  // The first meeting is cancelled: back to the usual 10 minutes, full volume.
+  calendarEvents.ca_onya = [meeting('next', t, end(t + H))];
+  await runSync('test');
+  assert.equal(Date.parse(next.fire_at), t - 10 * 60_000);
+  assert.equal(next.volume, 80);
+});

@@ -4,6 +4,9 @@ import { createHash } from 'node:crypto';
 
 export const LEAD_MINUTES = 10;
 export const BACK_TO_BACK_LEAD_MINUTES = 1; // when the usual alarm would ring mid-meeting
+export const NORMAL_VOLUME = 80; // the app's default
+export const QUIET_VOLUME = 25; // a 1-minute alarm rings while another meeting is on
+export const volumeFor = (leadMinutes) => (leadMinutes === BACK_TO_BACK_LEAD_MINUTES ? QUIET_VOLUME : NORMAL_VOLUME);
 export const SNOOZE_MINUTES = 9;
 export const WINDOW_DAYS = 30;
 const TITLE_MAX = 60;
@@ -21,7 +24,9 @@ export function eventKey(ev) {
 
 /**
  * A timed meeting with at least one other person that the owner hasn't declined.
- * The owner's own synced accounts don't count as other people.
+ * Someone else organizing it counts (booking links like Calendly, and invites with a
+ * hidden guest list, list only the owner as a guest). The owner's own synced accounts
+ * don't count as other people.
  */
 export function qualifies(ev, ownEmails) {
   if (!ev || ev.status === 'cancelled') return false;
@@ -29,6 +34,8 @@ export function qualifies(ev, ownEmails) {
   if (ev.eventType && ev.eventType !== 'default') return false; // working location, focus time, out of office
   const attendees = Array.isArray(ev.attendees) ? ev.attendees : [];
   if (attendees.some((a) => a.self && a.responseStatus === 'declined')) return false;
+  const organizer = ev.organizer;
+  if (organizer && !organizer.self && organizer.email && !ownEmails.has(String(organizer.email).toLowerCase())) return true;
   return attendees.some((a) => !a.self && !a.resource && !ownEmails.has(String(a.email || '').toLowerCase()));
 }
 
@@ -103,7 +110,8 @@ export function desiredAlarms(sources, now = Date.now(), { covered = new Set(), 
       const start = Date.parse(ev.start.dateTime);
       if (Number.isNaN(start)) continue;
       const key = eventKey(ev);
-      const fire = start - leadOf(key, start) * MIN;
+      const lead = leadOf(key, start);
+      const fire = start - lead * MIN;
       if (fire <= now || start > now + WINDOW_DAYS * DAY) continue;
       if (out.has(key) || covered.has(key)) continue; // covered: a repeating alarm already rings for it
       if (mutedSeries.has(ev.iCalUID)) continue; // owner switched this meeting's repeating alarm off for good
@@ -113,6 +121,7 @@ export function desiredAlarms(sources, now = Date.now(), { covered = new Set(), 
         label: alarmLabel(calendar.label, ev.summary),
         starts_at: new Date(start).toISOString(),
         fire_at: new Date(fire).toISOString(),
+        volume: volumeFor(lead),
       });
     }
   }
@@ -126,6 +135,8 @@ export function desiredAlarms(sources, now = Date.now(), { covered = new Set(), 
  *   it, a move brings it back, since it's effectively a new time
  * - same meeting, new alarm time (its warning changed from 10 minutes to 1 or back):
  *   retime the alarm, but leave it off or deleted if the owner did that
+ * - volume the rule wants changed (quiet when back to back): set it; a volume the owner
+ *   set by hand stays until the rule's choice changes
  * - renamed meeting: relabel
  * - deleted on the phone and not moved: leave it deleted
  * - gone (cancelled, declined, no other attendees, moved past the window): remove,
@@ -147,8 +158,9 @@ export function planChanges(desired, mappings, now = Date.now()) {
       if (moved) plan.create.push(want);
       continue;
     }
-    if (moved || retimed || had.label !== want.label || had.calendar_id !== want.calendar_id) {
-      plan.update.push({ ...want, alarm_id: had.alarm_id, moved, retimed });
+    const revolumed = had.volume !== want.volume;
+    if (moved || retimed || revolumed || had.label !== want.label || had.calendar_id !== want.calendar_id) {
+      plan.update.push({ ...want, alarm_id: had.alarm_id, moved, retimed, revolumed });
     }
   }
   for (const had of mappings) {

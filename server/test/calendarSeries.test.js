@@ -183,5 +183,7 @@ test('back to back on some days: usual time repeats, the other days are one-time
   const leadAll = leadPicker(meetingSpans([{ calendar: ONYA, events: [...daily, ...everyDay] }], NOW));
   const all = planSeries({ calendar: ONYA, master: master(), instances: daily, ownEmails: own, phoneTz: PHX, now: NOW, leadOf: leadAll });
   assert.equal(all.time_of_day, '06:59');
+  assert.equal(all.volume, 25, 'rings mid-meeting, so quietly');
+  assert.equal(plan.volume, 80);
   assert.deepEqual(all.calendar_skip_dates, []);
 });

@@ -21,6 +21,15 @@ const meeting = (over = {}) => ({
   ...over,
 });
 
+test('qualifies: someone else organizing it counts, even with no other guest listed', () => {
+  const booking = { attendees: [{ email: 'me@tyler.test', self: true, responseStatus: 'accepted' }] };
+  assert.equal(qualifies(meeting({ ...booking, organizer: { email: 'noreply@calendly.com' } }), own), true, 'Calendly booking');
+  assert.equal(qualifies(meeting({ ...booking, organizer: { email: 'me@tyler.test', self: true } }), own), false, 'my own solo block');
+  assert.equal(qualifies(meeting({ ...booking, organizer: { email: 'me@onya.test' } }), own), false, 'my other account');
+  assert.equal(qualifies(meeting({ attendees: [{ email: 'me@tyler.test', self: true, responseStatus: 'declined' }], organizer: { email: 'x@y.z' } }), own), false, 'declined');
+  assert.equal(qualifies(meeting({ attendees: undefined, organizer: { email: 'x@y.z' } }), own), true, 'hidden guest list');
+});
+
 test('qualifies: only timed meetings with someone else, not declined', () => {
   assert.equal(qualifies(meeting(), own), true);
   assert.equal(qualifies(meeting({ start: { date: '2026-12-07' } }), own), false, 'all-day');
@@ -124,6 +133,12 @@ test('planChanges', () => {
     plan.update.map((u) => [u.event_key, u.moved, u.retimed]),
     [['moved', true, true], ['renamed', false, false], ['retimed', false, true]],
   );
+
+  // The rule's volume changed (a meeting became back to back): set it; same volume: leave it.
+  const quiet = { ...want('q', '2026-12-08T16:59:00Z', undefined, '2026-12-08T17:00:00Z'), volume: 25 };
+  const vplan = planChanges(new Map([['q', quiet]]), [{ ...had('q', '2026-12-08T16:59:00Z', undefined, undefined, '2026-12-08T17:00:00Z'), volume: 80 }], NOW);
+  assert.deepEqual(vplan.update.map((u) => [u.revolumed, u.retimed, u.volume]), [[true, false, 25]]);
+  assert.equal(planChanges(new Map([['q', quiet]]), [{ ...had('q', '2026-12-08T16:59:00Z', undefined, undefined, '2026-12-08T17:00:00Z'), volume: 25 }], NOW).update.length, 0);
   assert.deepEqual(plan.remove.map((m) => m.event_key), ['cancelled']);
   assert.deepEqual(plan.forget.map((m) => m.event_key), ['old']);
 });
@@ -150,4 +165,6 @@ test('back to back: 1 minute before when the 10-minute alarm would ring mid-meet
   );
   // UTC times; Phoenix is UTC-7.
   assert.deepEqual(fires, { a: '15:50', b: '16:29', c: '17:04', d: '17:35', e: '17:54', f: '19:20', g: '20:20', h: '21:20' });
+  const volumes = Object.fromEntries([...desiredAlarms(sources, NOW, { leadOf }).values()].map((w) => [w.label.slice(12), w.volume]));
+  assert.deepEqual(volumes, { a: 80, b: 25, c: 25, d: 80, e: 25, f: 80, g: 80, h: 80 }, 'quiet when it rings mid-meeting');
 });

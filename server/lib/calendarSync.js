@@ -12,7 +12,7 @@ const MAX_PASSES = 3;
 const CHANNEL_TTL_SECONDS = 30 * 86_400; // Google may cap this lower; we renew from the real expiry
 const RENEW_BEFORE_MS = 3 * 86_400_000;
 const EVENT_FIELDS =
-  'items(id,iCalUID,status,summary,start,end,originalStartTime,recurringEventId,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
+  'items(id,iCalUID,status,summary,start,end,originalStartTime,organizer(email,self),recurringEventId,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
 const SERIES_FIELDS = 'items(id,iCalUID,status,summary,start,recurrence),nextPageToken';
 const DEFAULT_PHONE_TZ = 'America/Phoenix';
 
@@ -180,6 +180,7 @@ async function syncOnce() {
         time_of_day: null,
         days: [],
         enabled: true,
+        volume: w.volume,
         snooze_minutes: SNOOZE_MINUTES,
         source: 'calendar',
       })),
@@ -190,12 +191,13 @@ async function syncOnce() {
     const body = { label: u.label };
     if (u.retimed) body.fire_at = u.fire_at;
     if (u.moved) body.enabled = true; // a meeting at a new time gets its alarm back
+    if (u.revolumed) body.volume = u.volume;
     await rest(`toolbox_alarms?id=eq.${u.alarm_id}`, { method: 'PATCH', body });
   }
 
   const upserts = [
     ...plan.create.map((w) => ({ ...w, alarm_id: alarmIdFor(w.event_key) })),
-    ...plan.update.map(({ moved, retimed, ...u }) => u),
+    ...plan.update.map(({ moved, retimed, revolumed, ...u }) => u),
   ];
   if (upserts.length) {
     await rest('toolbox_calendar_alarms?on_conflict=event_key', {
@@ -208,6 +210,7 @@ async function syncOnce() {
         label: m.label,
         starts_at: m.starts_at,
         fire_at: m.fire_at,
+        volume: m.volume,
       })),
     });
   }
@@ -236,7 +239,8 @@ async function syncOnce() {
     created: plan.create.length,
     moved: plan.update.filter((u) => u.moved).length,
     retimed: plan.update.filter((u) => u.retimed && !u.moved).length,
-    relabeled: plan.update.filter((u) => !u.moved && !u.retimed).length,
+    volume_set: plan.update.filter((u) => u.revolumed).length + seriesPlan.update.filter((u) => u.revolumed).length,
+    relabeled: plan.update.filter((u) => !u.moved && !u.retimed && !u.revolumed).length,
     removed: plan.remove.length,
     forgotten: plan.forget.length,
     series_mode: seriesMode,
@@ -258,6 +262,7 @@ const seriesRow = (w, alarmId) => ({
   time_of_day: w.time_of_day,
   days: w.days,
   calendar_skip_dates: w.calendar_skip_dates,
+  volume: w.volume,
 });
 
 async function applySeries(plan) {
@@ -276,6 +281,7 @@ async function applySeries(plan) {
         days: w.days,
         calendar_skip_dates: w.calendar_skip_dates,
         enabled: true,
+        volume: w.volume,
         snooze_minutes: SNOOZE_MINUTES,
         source: 'calendar',
       })),
@@ -285,7 +291,10 @@ async function applySeries(plan) {
   for (const u of plan.update) {
     await rest(`toolbox_alarms?id=eq.${u.alarm_id}`, {
       method: 'PATCH',
-      body: { label: u.label, time_of_day: u.time_of_day, days: u.days, calendar_skip_dates: u.calendar_skip_dates },
+      body: {
+        label: u.label, time_of_day: u.time_of_day, days: u.days, calendar_skip_dates: u.calendar_skip_dates,
+        ...(u.revolumed ? { volume: u.volume } : {}),
+      },
     });
   }
   const rows = [
