@@ -250,6 +250,9 @@ class RingService : Service() {
             .setOngoing(true)
             .setFullScreenIntent(fullScreen, true)
             .setContentIntent(fullScreen)
+            // Android 14+ lets the notification be swiped away while the service keeps
+            // playing, which would leave no button to stop it. Swiping it away dismisses.
+            .setDeleteIntent(action(ACTION_DISMISS, 3))
             .apply {
                 if (request.snoozeMinutes != null) {
                     addAction(Notification.Action.Builder(null, "Snooze", action(ACTION_SNOOZE, 1)).build())
