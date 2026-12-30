@@ -27,6 +27,7 @@ test('deepWorkSpans: focus time and named blocks, not declined, once across cale
     { events: [ev({ eventType: 'focusTime', summary: 'Focus' }), ev({ id: 'b', iCalUID: 'b@x', summary: 'Deep work: offer' }), ev({ id: 'c', iCalUID: 'c@x', summary: 'Lunch' })] },
     { events: [ev({ id: 'b2', iCalUID: 'b@x', summary: 'Deep work: offer' })] }, // same event on a second calendar
     { events: [ev({ id: 'd', iCalUID: 'd@x', summary: 'Deep work', attendees: [{ self: true, responseStatus: 'declined' }] })] },
+    { events: [ev({ id: 'e', iCalUID: 'e@x', summary: 'Deep work with Sam', hangoutLink: 'https://meet.google.com/abc' })] }, // a meeting, not deep work
   ];
   const spans = deepWorkSpans(sources);
   assert.equal(spans.length, 2);

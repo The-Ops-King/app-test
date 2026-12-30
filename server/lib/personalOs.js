@@ -1,4 +1,5 @@
 import { addDays, partsIn, zonedToUtc } from './calendarSeries.js';
+import { qualifies } from './calendar.js';
 
 /**
  * Sends each day's meeting and deep-work hours to Tyler's Personal OS after a calendar
@@ -32,9 +33,11 @@ function hoursWithin(spans, from, to) {
 /**
  * Deep work: Google Calendar "Focus time" events, or timed blocks named like
  * "Deep work" or "Focus block", that the owner hasn't declined. One copy per event
- * even if it is on several calendars.
+ * even if it is on several calendars. An event that counts as a meeting (other people
+ * or a call link) stays a meeting, even if its name says deep work.
  */
 export function deepWorkSpans(sources) {
+  const ownEmails = new Set(sources.map((s) => String(s.calendar?.email || '').toLowerCase()).filter(Boolean));
   const seen = new Set();
   const out = [];
   for (const { events } of sources) {
@@ -42,6 +45,7 @@ export function deepWorkSpans(sources) {
       if (!ev || ev.status === 'cancelled' || !ev.start?.dateTime || !ev.end?.dateTime) continue;
       if (ev.attendees?.some((a) => a.self && a.responseStatus === 'declined')) continue;
       if (ev.eventType !== 'focusTime' && !DEEP_WORK.test(String(ev.summary || ''))) continue;
+      if (qualifies(ev, ownEmails)) continue;
       const key = ev.iCalUID ? `${ev.iCalUID}|${ev.originalStartTime?.dateTime ?? ev.start.dateTime}` : ev.id;
       if (seen.has(key)) continue;
       seen.add(key);
