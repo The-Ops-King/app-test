@@ -5,6 +5,7 @@ import { appSupportsSeries, planAllSeries, planSeriesChanges } from './calendarS
 import { WAKE_SERIES_KEY, planWake, wakeTimes } from './calendarWake.js';
 import { calendarAccounts, execute, visibleToolkits } from './composio.js';
 import { pokePhone, rest } from './supabase.js';
+import { dayTotals, deepWorkSpans, sendDayTotals } from './personalOs.js';
 
 export const PUBLIC_URL = process.env.TOOLBOX_PUBLIC_URL || 'https://toolbox-api-jtylerray.vercel.app';
 const LEASE_SECONDS = 120;
@@ -234,6 +235,9 @@ async function syncOnce() {
     body: { last_synced_at: nowIso(), last_error: null },
   });
 
+  // Meeting and deep-work hours for the Personal OS. Best effort, after the alarms are saved.
+  const personalOs = await sendDayTotals(dayTotals(spans, deepWorkSpans(sources), phoneTz, now));
+
   return {
     calendars: calendars.length,
     created: plan.create.length,
@@ -249,6 +253,7 @@ async function syncOnce() {
     series_removed: seriesPlan.remove.length,
     wake_repeating: wake.series ? `${wake.series.time_of_day} on days ${wake.series.days.join(',')}` : null,
     wake_one_time: wake.once.size,
+    personal_os: personalOs,
   };
 }
 
