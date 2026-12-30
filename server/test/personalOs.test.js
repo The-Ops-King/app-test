@@ -40,6 +40,7 @@ test('sendDayTotals: off without settings, never throws', async () => {
   assert.match(await sendDayTotals([{ date: '2026-12-30' }], { url: 'https://x', secret: 's', fetchImpl: bad }), /^failed: offline/);
   let sent;
   const ok = async (u, init) => { sent = { u, init }; return { ok: true }; };
+  assert.match(await sendDayTotals(() => { throw new Error('bad event'); }, { url: 'https://x', secret: 's', fetchImpl: ok }), /^failed: bad event/);
   assert.equal(await sendDayTotals([{ date: '2026-12-30', meetingHours: 1, deepWorkHours: 0 }], { url: 'https://os.example/', secret: 's', fetchImpl: ok }), 'sent 1 day');
   assert.equal(sent.u, 'https://os.example/api/ingest/calendar');
   assert.equal(sent.init.headers.authorization, 'Bearer s');

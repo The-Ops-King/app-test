@@ -236,7 +236,7 @@ async function syncOnce() {
   });
 
   // Meeting and deep-work hours for the Personal OS. Best effort, after the alarms are saved.
-  const personalOs = await sendDayTotals(dayTotals(spans, deepWorkSpans(sources), phoneTz, now));
+  const personalOs = await sendDayTotals(() => dayTotals(spans, deepWorkSpans(sources), phoneTz, now));
 
   return {
     calendars: calendars.length,

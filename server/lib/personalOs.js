@@ -2,7 +2,7 @@ import { addDays, partsIn, zonedToUtc } from './calendarSeries.js';
 import { qualifies } from './calendar.js';
 
 /**
- * Sends each day's meeting and deep-work hours to Tyler's Personal OS after a calendar
+ * Sends each day's meeting and deep-work hours to the Personal OS app after a calendar
  * sync. Optional: does nothing unless PERSONAL_OS_URL and PERSONAL_OS_CALENDAR_SECRET
  * are set, and a failure here never fails the alarm sync.
  */
@@ -74,9 +74,11 @@ export function dayTotals(meetings, deep, tz, now = Date.now()) {
 }
 
 /** Posts the totals. Returns a short status for the sync result; never throws. */
+/** `days` is the list, or a function that makes it (so an error while counting is caught here too). */
 export async function sendDayTotals(days, { url = process.env.PERSONAL_OS_URL, secret = process.env.PERSONAL_OS_CALENDAR_SECRET, fetchImpl = fetch } = {}) {
   if (!url || !secret) return 'off';
   try {
+    if (typeof days === 'function') days = days();
     const res = await fetchImpl(`${url.replace(/\/+$/, '')}/api/ingest/calendar`, {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
