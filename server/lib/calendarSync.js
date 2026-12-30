@@ -5,6 +5,7 @@ import { appSupportsSeries, planAllSeries, planSeriesChanges } from './calendarS
 import { WAKE_SERIES_KEY, planWake, wakeTimes } from './calendarWake.js';
 import { calendarAccounts, execute, visibleToolkits } from './composio.js';
 import { pokePhone, rest } from './supabase.js';
+import { dayTotals, deepWorkSpans, sendDayTotals } from './personalOs.js';
 
 export const PUBLIC_URL = process.env.TOOLBOX_PUBLIC_URL || 'https://toolbox-api-jtylerray.vercel.app';
 const LEASE_SECONDS = 120;
@@ -120,7 +121,7 @@ async function calendarData(c, now, withSeries) {
 
 async function syncOnce() {
   const calendars = await enabledCalendars();
-  if (!calendars.length) return { calendars: 0, created: 0, moved: 0, relabeled: 0, removed: 0, forgotten: 0 };
+  if (!calendars.length) return { summary: { calendars: 0, created: 0, moved: 0, relabeled: 0, removed: 0, forgotten: 0 } };
   await resolveAccounts(calendars);
   const now = Date.now();
   const [device] = await rest('toolbox_device?id=eq.1&select=timezone,app_version');
@@ -234,7 +235,7 @@ async function syncOnce() {
     body: { last_synced_at: nowIso(), last_error: null },
   });
 
-  return {
+  const summary = {
     calendars: calendars.length,
     created: plan.create.length,
     moved: plan.update.filter((u) => u.moved).length,
@@ -250,6 +251,8 @@ async function syncOnce() {
     wake_repeating: wake.series ? `${wake.series.time_of_day} on days ${wake.series.days.join(',')}` : null,
     wake_one_time: wake.once.size,
   };
+  // Meeting and deep-work hours for the Personal OS, counted when they're sent.
+  return { summary, hours: () => dayTotals(spans, deepWorkSpans(sources), phoneTz, now) };
 }
 
 const seriesAlarmId = (key) => alarmIdFor(`series:${key}`);
@@ -346,9 +349,12 @@ export async function runSync(reason) {
     if (!(await tryLease())) return { queued: true, note: 'a sync was already running; it will run again' };
   }
   let result;
+  let hours;
   try {
     for (let pass = 1; ; pass++) {
-      result = { reason, pass, ...(await syncOnce()) };
+      const done = await syncOnce();
+      result = { reason, pass, ...done.summary };
+      hours = done.hours;
       if (await tryRelease()) break;
       await rest('toolbox_calendar_state?id=eq.1', {
         method: 'PATCH',
@@ -366,6 +372,8 @@ export async function runSync(reason) {
     }).catch(() => {});
     throw e;
   }
+  // Once, for the last pass, and after the lease is given back: a slow Personal OS can't hold up the next alarm sync.
+  if (hours) result.personal_os = await sendDayTotals(hours);
   await rest('toolbox_calendar_state?id=eq.1', { method: 'PATCH', body: { last_run_at: nowIso(), last_result: result } });
   return result;
 }

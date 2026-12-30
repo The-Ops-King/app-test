@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 process.env.SUPABASE_URL = 'https://db.test';
 process.env.SUPABASE_SECRET_KEY = 'k';
 process.env.COMPOSIO_API_KEY = 'c';
+process.env.PERSONAL_OS_URL = 'https://os.test';
+process.env.PERSONAL_OS_CALENDAR_SECRET = 's';
 
 const { runSync, handleNotification } = await import('../lib/calendarSync.js');
 const { sha256 } = await import('../lib/http.js');
@@ -14,6 +16,7 @@ let db;
 let calendarEvents;
 let calendarMasters;
 let composioCalls;
+const osCalls = [];
 
 const H = 3_600_000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -49,6 +52,10 @@ async function fakeFetch(url, init = {}) {
   const u = new URL(url);
   const method = init.method || 'GET';
   const body = init.body ? JSON.parse(init.body) : undefined;
+  if (u.host === 'os.test') {
+    osCalls.push({ body, lease: db.toolbox_calendar_state?.[0]?.lease_until ?? null });
+    return json({ ok: true });
+  }
   if (u.host === 'backend.composio.dev') {
     composioCalls.push(u.pathname);
     if (u.pathname.endsWith('/connected_accounts')) return json({ items: [{ id: 'ca_onya', user_id: 'u' }, { id: 'ca_tyler', user_id: 'u' }] });
@@ -319,4 +326,15 @@ test('a weekly call the owner added alone, with a Zoom link, gets one repeating 
   assert.equal(db.toolbox_alarms.length, 1, 'the call only, not the gym');
   assert.equal(db.toolbox_alarms[0].kind, 'repeat');
   assert.equal(db.toolbox_alarms[0].time_of_day, '11:50');
+});
+
+test('Personal OS gets the hours once, after the sync has given its lease back', async () => {
+  const t = Date.now() + 3 * H;
+  calendarEvents.ca_onya = [meeting('a', t)];
+  osCalls.length = 0;
+  const r = await runSync('test');
+  assert.equal(r.personal_os, 'sent 8 days');
+  assert.equal(osCalls.length, 1);
+  assert.equal(osCalls[0].lease, null, 'the lease is free while it sends');
+  assert.equal(osCalls[0].body.days.length, 8);
 });
