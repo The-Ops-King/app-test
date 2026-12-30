@@ -10,6 +10,8 @@ import { qualifies } from './calendar.js';
 // Only today onward: the event list starts 24 hours back, so an earlier day would be undercounted and overwrite good totals.
 const DAY_BEFORE = 0;
 const DAYS_AHEAD = 7;
+// It writes each day to the notes app one call at a time, so eight days can take several seconds. The function has 60.
+const TIMEOUT_MS = 25_000;
 const DEEP_WORK = /\b(deep work|focus(ed)? (time|block|work))\b/i;
 
 /** Merges overlapping [start, end) spans, so double-booked time counts once. */
@@ -73,8 +75,10 @@ export function dayTotals(meetings, deep, tz, now = Date.now()) {
   return days;
 }
 
-/** Posts the totals. Returns a short status for the sync result; never throws. */
-/** `days` is the list, or a function that makes it (so an error while counting is caught here too). */
+/**
+ * Posts the totals. Returns a short status for the sync result; never throws.
+ * `days` is the list, or a function that makes it (so an error while counting is caught here too).
+ */
 export async function sendDayTotals(days, { url = process.env.PERSONAL_OS_URL, secret = process.env.PERSONAL_OS_CALENDAR_SECRET, fetchImpl = fetch } = {}) {
   if (!url || !secret) return 'off';
   try {
@@ -83,7 +87,7 @@ export async function sendDayTotals(days, { url = process.env.PERSONAL_OS_URL, s
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ days }),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) return `failed: HTTP ${res.status}`;
     return `sent ${days.length} day${days.length === 1 ? '' : 's'}`;
