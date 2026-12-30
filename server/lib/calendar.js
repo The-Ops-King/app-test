@@ -22,8 +22,35 @@ export function eventKey(ev) {
   return `${ev.iCalUID || ev.id}|${new Date(original).toISOString()}`;
 }
 
+// Links that open a call or live session. A link of any other kind (a map, a shop, an
+// article) doesn't make an event a meeting.
+const MEETING_LINK = new RegExp(
+  [
+    String.raw`\bzoom(?:gov)?\.(?:us|com)/(?:j|w|s|my|wc|webinar|meeting)/`,
+    String.raw`\bmeet\.google\.com/[a-z]`,
+    String.raw`\bteams\.(?:microsoft|live)\.com/(?:l/meetup-join|meet)/`,
+    String.raw`\bwebex\.com/(?:meet|join|[^\s"<>]*(?:/j\.php|meeting|webappng))`,
+    String.raw`\bskool\.com/live/`,
+    String.raw`\bwhereby\.com/[a-z0-9]`,
+    String.raw`\b(?:meet\.goto|gotomeet|gotomeeting|gotowebinar)\.com/`,
+    String.raw`\b(?:streamyard|riverside)\.(?:com|fm)/`,
+    String.raw`\bmeet\.jit\.si/`,
+  ].join('|'),
+  'i',
+);
+
+/** Whether an event has a video call attached, or a meeting link in its location or notes. */
+export function hasMeetingLink(ev) {
+  if (ev.hangoutLink || ev.conferenceData?.entryPoints?.some((p) => p.entryPointType === 'video')) return true;
+  // Links pasted by some "add to calendar" buttons arrive percent-encoded.
+  const text = `${ev.location || ''}\n${ev.description || ''}`.replace(/%3A/gi, ':').replace(/%2F/gi, '/');
+  return MEETING_LINK.test(text);
+}
+
 /**
- * A timed meeting with at least one other person that the owner hasn't declined.
+ * A timed event that the owner hasn't declined and that has a meeting link or at least
+ * one other person. The link is enough on its own: the owner adds calls and webinars to
+ * the calendar without guests. Without a link, it needs someone else.
  * Someone else organizing it counts (booking links like Calendly, and invites with a
  * hidden guest list, list only the owner as a guest). The owner's own synced accounts
  * don't count as other people.
@@ -34,6 +61,7 @@ export function qualifies(ev, ownEmails) {
   if (ev.eventType && ev.eventType !== 'default') return false; // working location, focus time, out of office
   const attendees = Array.isArray(ev.attendees) ? ev.attendees : [];
   if (attendees.some((a) => a.self && a.responseStatus === 'declined')) return false;
+  if (hasMeetingLink(ev)) return true;
   const organizer = ev.organizer;
   if (organizer && !organizer.self && organizer.email && !ownEmails.has(String(organizer.email).toLowerCase())) return true;
   return attendees.some((a) => !a.self && !a.resource && !ownEmails.has(String(a.email || '').toLowerCase()));
@@ -139,7 +167,7 @@ export function desiredAlarms(sources, now = Date.now(), { covered = new Set(), 
  *   set by hand stays until the rule's choice changes
  * - renamed meeting: relabel
  * - deleted on the phone and not moved: leave it deleted
- * - gone (cancelled, declined, no other attendees, moved past the window): remove,
+ * - gone (cancelled, declined, no other attendees or link, moved past the window): remove,
  *   but only while its alarm is still ahead, so a ringing or snoozed alarm is never pulled
  * - rang more than a day ago: forget (and delete the old one-time alarm)
  */

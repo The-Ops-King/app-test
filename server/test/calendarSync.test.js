@@ -303,3 +303,20 @@ test('back to back: quiet 1-minute alarm; a volume set by hand stays; old rows g
   assert.equal(Date.parse(next.fire_at), t - 10 * 60_000);
   assert.equal(next.volume, 80);
 });
+
+test('a weekly call the owner added alone, with a Zoom link, gets one repeating alarm', async () => {
+  db.toolbox_device[0].app_version = '1.0.5';
+  db.toolbox_device[0].timezone = 'America/Phoenix';
+  const first = Math.ceil((Date.now() + 24 * H) / (24 * H)) * 24 * H + 19 * H; // noon in Phoenix
+  const day = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][new Date(first).getUTCDay()];
+  const solo = { attendees: undefined, organizer: { email: 'me@tyler.test', self: true } };
+  const weekly = (id, over) => [0, 1, 2, 3].map((n) =>
+    meeting(`${id}_${n}`, first + n * 7 * 24 * H, { ...solo, iCalUID: `${id}@google.com`, recurringEventId: id, ...over }));
+  calendarEvents = { ca_onya: [], ca_tyler: [...weekly('call', { location: 'https://us02web.zoom.us/j/1' }), ...weekly('gym', { summary: 'Gym' })] };
+  const master = (id) => ({ id, iCalUID: `${id}@google.com`, status: 'confirmed', start: { dateTime: iso(first), timeZone: 'America/Phoenix' }, recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${day}`] });
+  calendarMasters = { ca_tyler: [master('call'), master('gym')] };
+  await runSync('test');
+  assert.equal(db.toolbox_alarms.length, 1, 'the call only, not the gym');
+  assert.equal(db.toolbox_alarms[0].kind, 'repeat');
+  assert.equal(db.toolbox_alarms[0].time_of_day, '11:50');
+});

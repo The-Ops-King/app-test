@@ -12,7 +12,7 @@ const MAX_PASSES = 3;
 const CHANNEL_TTL_SECONDS = 30 * 86_400; // Google may cap this lower; we renew from the real expiry
 const RENEW_BEFORE_MS = 3 * 86_400_000;
 const EVENT_FIELDS =
-  'items(id,iCalUID,status,summary,start,end,originalStartTime,organizer(email,self),recurringEventId,eventType,attendees(email,self,resource,responseStatus)),nextPageToken';
+  'items(id,iCalUID,status,summary,start,end,originalStartTime,organizer(email,self),recurringEventId,eventType,location,description,hangoutLink,conferenceData(entryPoints(entryPointType,uri)),attendees(email,self,resource,responseStatus)),nextPageToken';
 const SERIES_FIELDS = 'items(id,iCalUID,status,summary,start,recurrence),nextPageToken';
 const DEFAULT_PHONE_TZ = 'America/Phoenix';
 

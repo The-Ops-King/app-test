@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alarmIdFor, alarmLabel, desiredAlarms, eventKey, leadPicker, meetingSpans, planChanges, qualifies } from '../lib/calendar.js';
+import { alarmIdFor, alarmLabel, desiredAlarms, eventKey, hasMeetingLink, leadPicker, meetingSpans, planChanges, qualifies } from '../lib/calendar.js';
 
 const NOW = Date.parse('2026-12-07T12:00:00-07:00');
 const ONYA = { id: 'onya', label: 'Onya', email: 'me@onya.test', priority: 10 };
@@ -52,6 +52,36 @@ test('qualifies: only timed meetings with someone else, not declined', () => {
     false,
     'declined',
   );
+});
+
+test('qualifies: a meeting link is enough without guests', () => {
+  const solo = (over) => meeting({ attendees: undefined, organizer: { email: 'me@tyler.test', self: true }, ...over });
+  assert.equal(qualifies(solo({ location: 'https://us02web.zoom.us/j/123456' }), own), true, 'Zoom in location');
+  assert.equal(qualifies(solo({ description: '<a href="https://meet.google.com/abc-defg-hij">Join</a>' }), own), true, 'Meet in notes');
+  assert.equal(qualifies(solo({ hangoutLink: 'https://meet.google.com/abc-defg-hij' }), own), true, 'attached call');
+  assert.equal(qualifies(solo({ conferenceData: { entryPoints: [{ entryPointType: 'video', uri: 'https://example.com/x' }] } }), own), true, 'attached call from an add-on');
+  assert.equal(qualifies(solo(), own), false, 'gym block: no link, no guests');
+  assert.equal(qualifies(solo({ location: 'https://us02web.zoom.us/j/1', start: { date: '2026-12-07' } }), own), false, 'all-day');
+  assert.equal(qualifies(solo({ location: 'https://us02web.zoom.us/j/1', status: 'cancelled' }), own), false, 'cancelled');
+  assert.equal(
+    qualifies(meeting({ location: 'https://us02web.zoom.us/j/1', attendees: [{ email: 'me@tyler.test', self: true, responseStatus: 'declined' }] }), own),
+    false,
+    'declined, even with a link',
+  );
+});
+
+test('hasMeetingLink: knows call links, ignores other links', () => {
+  for (const location of [
+    'https://us06web.zoom.us/webinar/register/WN_abc',
+    'https%3A%2F%2Fus06web.zoom.us%2Fj%2F123',
+    'https://company.zoom.us/my/someone',
+    'https://teams.microsoft.com/l/meetup-join/19%3ameeting',
+    'https://acme.webex.com/meet/someone',
+    'https://www.skool.com/live/abc',
+  ]) assert.equal(hasMeetingLink({ location }), true, location);
+  for (const location of ['', 'Main St Gym', 'https://maps.google.com/?q=gym', 'https://www.skool.com/some-group', 'https://zoom.us/pricing', 'https://example.com/zoom']) {
+    assert.equal(hasMeetingLink({ location }), false, location);
+  }
 });
 
 test('eventKey keeps recurring instances apart and survives a moved instance', () => {

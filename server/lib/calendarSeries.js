@@ -123,8 +123,8 @@ export function weeklyRule(recurrence) {
  * instances: this series' occurrences in the window as Google lists them (cancelled
  * ones are simply absent). Each expected occurrence is then:
  *  - there, unchanged, and a meeting that qualifies: covered by the repeating alarm
- *  - missing (cancelled, or before the series starts), declined, or no longer with
- *    other people: a calendar skip date
+ *  - missing (cancelled, or before the series starts), declined, or no longer a
+ *    meeting (no other people and no meeting link): a calendar skip date
  *  - moved: a calendar skip date (the moved occurrence gets its own one-time alarm)
  *  - ringing at a different time than usual (see leadOf): a calendar skip date, and
  *    a one-time alarm at its own time

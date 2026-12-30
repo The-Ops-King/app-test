@@ -5,7 +5,7 @@ import { addDays, mostCommon, partsIn, weekdayOf, zonedToUtc } from './calendarS
 //
 // On a day whose first meeting starts before 7:00 phone time, a wake-up alarm rings
 // 30 minutes before that meeting. "Meeting" means one that would get a meeting alarm
-// (same attendee rules), going by the calendar alone: skipping or switching off a
+// (same rules), going by the calendar alone: skipping or switching off a
 // meeting alarm on the phone doesn't move the wake-up.
 //
 // With an app that understands skip dates, the most common wake-up time becomes one
